@@ -44,19 +44,47 @@ Portalın daxil olma səhifəsində 1-kliklə daxil olmaq üçün hazır nümun�
 
 ---
 
-## 🚀 Quraşdırma və Başlatma
+## 🌐 Buludda Pulsuz Yerləşdirmə (Render.com) və Fərqli Şəbəkələrdən Giriş
+
+Müəllimlərin, tyutorların və tələbələrin **istənilən yerdən, fərqli internet və Wi-Fi şəbəkələrindən və mobil telefonlardan** sayta daxil ola bilməsi üçün layihə Render.com platformasında "zero-config" (0 konfiqurasiya) ilə birbaşa yerləşdirilə bilir.
+
+### Render.com-da 1-Kliklə Quraşdırma Addımları:
+
+1. **Render Hesabına Daxil Olun**:
+   - [Render.com](https://render.com) saytına daxil olub pulsuz hesab açın və ya GitHub hesabınızla birbaşa daxil olun.
+
+2. **GitHub Repozitoriyasını Qoşun**:
+   - Render idarəetmə panelində yuxarı sağ küncdəki **"New +"** düyməsinə klikləyin və **"Web Service"** seçin.
+   - **`https://github.com/lkbrsadiqov91-hash/blindgrade-az`** repozitoriyasını seçin və ya GitHub hesabınızdan bağlayın.
+
+3. **Avtomatik Konfiqurasiya**:
+   - Repozitoriyadakı `render.yaml` faylı sayəsində bütün parametrlər avtomatik doldurulur:
+     * **Environment**: `Python`
+     * **Build Command**: `pip install -r requirements.txt`
+     * **Start Command**: `uvicorn main:app --host 0.0.0.0 --port $PORT`
+     * **Plan Type**: `Free`
+
+4. **"Deploy Web Service" Düyməsini Sıxın**:
+   - Təxminən 1-2 dəqiqə ərzində bulud serveri qurulacaq və sizə ictimai HTTPS linki təqdim olunacaq (məsələn: `https://blindgrade-az.onrender.com`).
+
+5. **İstifadə**:
+   - Bu linki müəllimlər, tyutorlar və tələbələrlə paylaşın. Hər kəs öz fərdi internetindən daxil ola və brauzerdəki **"📲 Tətbiqi Yüklə"** düyməsi ilə tətbiqi telefon və ya kompüterinə yerli proqram kimi yükləyə bilər.
+
+---
+
+## 🚀 Yerli Kompüterdə İşə Salmaq (Lokal)
 
 ### Tələblər:
 - Python 3.10 və ya daha yüksək versiya
-- `fastapi`, `uvicorn`, `pydantic`
+- Asılılıqlar: `pip install -r requirements.txt`
 
-### Layihəni İşə Salmaq:
+### Başlatma Əmri:
 ```bash
 # Layihə qovluğuna keçid
 cd blindgrade-az
 
 # Veb serveri başlatmaq (FastAPI + Uvicorn)
-python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
+python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 Brauzerinizdə daxil olun: **`http://127.0.0.1:8000`**
 
@@ -80,7 +108,9 @@ python -m unittest discover -s tests -v
 
 ```text
 blindgrade-az/
-├── config.py                 # Konfiqurasiya, yollar, rollar və statuslar
+├── render.yaml               # Render.com bulud yerləşdirmə konfiqurasiyası
+├── requirements.txt          # Python paket asılılıqları
+├── config.py                 # Konfiqurasiya, PORT mühit dəyişəni, yollar, rollar və statuslar
 ├── auth.py                   # PBKDF2 parol şifrələnməsi, HMAC tokenlər və icazə asılılıqları
 ├── anonymizer.py             # ANON-XXXX generasiyası, müəllim maskalama və qərəzsizlik analitikası
 ├── database.py               # SQLite verilənlər bazası, qruplar, fənlər, tələbə hesabları və seed məlumatları

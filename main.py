@@ -39,6 +39,8 @@ app.add_middleware(
 
 @app.on_event("startup")
 def on_startup():
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    os.makedirs(UPLOAD_DIR / "samples", exist_ok=True)
     db.init_db()
     db.seed_initial_data()
 
@@ -685,3 +687,9 @@ def serve_manifest():
 def serve_sw():
     sw_file = STATIC_DIR / "sw.js"
     return FileResponse(sw_file, media_type="application/javascript")
+
+
+if __name__ == "__main__":
+    import uvicorn
+    from config import HOST, PORT
+    uvicorn.run("main:app", host=HOST, port=PORT, reload=False)

@@ -1,5 +1,7 @@
 """
 Application configuration for BlindGrade AZ.
+Supports cloud deployment (Render, Railway, Fly.io, etc.)
+with environment-driven PORT and HOST bindings.
 """
 import os
 from pathlib import Path
@@ -11,7 +13,11 @@ STATIC_DIR = BASE_DIR / "static"
 
 os.makedirs(DATA_DIR, exist_ok=True)
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+os.makedirs(UPLOAD_DIR / "samples", exist_ok=True)
 os.makedirs(STATIC_DIR, exist_ok=True)
+
+HOST = os.getenv("HOST", "0.0.0.0")
+PORT = int(os.getenv("PORT", 8000))
 
 DB_PATH = DATA_DIR / "blindgrade.db"
 SECRET_KEY = os.environ.get("BLINDGRADE_SECRET_KEY", "blindgrade-az-super-secret-key-2026")
