@@ -1,0 +1,1040 @@
+/**
+ * BlindGrade AZ - Universitet Anonim Rubrik Qiymətləndirmə Portalı
+ * Əsas Frontend Tətbiqi (SPA)
+ */
+
+class BlindGradeApp {
+  constructor() {
+    this.token = localStorage.getItem("blindgrade_token") || null;
+    this.currentUser = null;
+    this.deferredPrompt = null;
+    this.selectedExamId = null;
+    this.currentRubricCriteria = [];
+    this.currentSubmissionPreviewUrl = null;
+
+    this.init();
+  }
+
+  async init() {
+    this.setupPwa();
+    this.loadDemoAccounts();
+
+    if (this.token) {
+      const valid = await this.verifySession();
+      if (!valid) {
+        this.showAuthView();
+      }
+    } else {
+      this.showAuthView();
+    }
+  }
+
+  // ---------------- PWA SETUP ----------------
+  setupPwa() {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch((err) => {
+        console.warn("ServiceWorker registration error:", err);
+      });
+    }
+
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      this.deferredPrompt = e;
+      const installBtn = document.getElementById("pwaInstallBtn");
+      if (installBtn) installBtn.style.display = "inline-flex";
+    });
+
+    window.addEventListener("appinstalled", () => {
+      this.deferredPrompt = null;
+      const installBtn = document.getElementById("pwaInstallBtn");
+      if (installBtn) installBtn.style.display = "none";
+      this.showToast("Tətbiq uğurla cihazınıza quraşdırıldı!", "success");
+    });
+  }
+
+  async triggerPwaInstall() {
+    if (this.deferredPrompt) {
+      this.deferredPrompt.prompt();
+      const { outcome } = await this.deferredPrompt.userChoice;
+      if (outcome === "accepted") {
+        this.showToast("Quraşdırma qəbul edildi.", "success");
+      }
+      this.deferredPrompt = null;
+      document.getElementById("pwaInstallBtn").style.display = "none";
+    } else {
+      this.showToast("Tətbiqi brauzerinizin menyusundan 'Əsas ekrana əlavə et' seçərək yükləyə bilərsiniz.", "info");
+    }
+  }
+
+  // ---------------- AUTHENTICATION & SESSIONS ----------------
+  async fetchWithAuth(url, options = {}) {
+    const headers = options.headers || {};
+    if (this.token) {
+      headers["Authorization"] = `Bearer ${this.token}`;
+    }
+    const response = await fetch(url, { ...options, headers });
+    if (response.status === 401) {
+      this.showToast("Sessiyanızın müddəti bitib. Zəhmət olmasa yenidən daxil olun.", "error");
+      this.logout();
+      throw new Error("Unauthorized");
+    }
+    return response;
+  }
+
+  async verifySession() {
+    try {
+      const res = await this.fetchWithAuth("/api/auth/me");
+      if (!res.ok) return false;
+      const data = await res.json();
+      this.currentUser = data.user;
+      this.renderHeader();
+      this.activateCabinet(this.currentUser.role);
+      this.loadNotifications();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadDemoAccounts() {
+    try {
+      const res = await fetch("/api/demo-accounts");
+      const accounts = await res.json();
+      const grid = document.getElementById("demoAccountsGrid");
+      if (!grid) return;
+
+      grid.innerHTML = accounts.map(acc => `
+        <div class="demo-card" onclick="app.quickLogin('${acc.email}', '${acc.password}')">
+          <span class="role-pill role-${acc.role} demo-card-role">${acc.role_title_az}</span>
+          <div class="demo-card-name">${acc.name}</div>
+          <div class="demo-card-email">${acc.email}</div>
+          <div class="demo-card-desc">${acc.description_az}</div>
+          <button type="button" class="btn btn-sm btn-primary" style="margin-top: 0.6rem; width: 100%;">
+            ⚡ 1-Kliklə Giriş
+          </button>
+        </div>
+      `).join("");
+    } catch (e) {
+      console.error("Demo hesablar yüklənmədi:", e);
+    }
+  }
+
+  quickLogin(email, password) {
+    document.getElementById("loginEmail").value = email;
+    document.getElementById("loginPassword").value = password;
+    this.switchAuthTab("login");
+    this.handleLogin(new Event("submit"));
+  }
+
+  switchAuthTab(tab) {
+    const loginForm = document.getElementById("loginForm");
+    const regForm = document.getElementById("registerForm");
+    const tabLogin = document.getElementById("tabLoginBtn");
+    const tabReg = document.getElementById("tabRegisterBtn");
+
+    if (tab === "login") {
+      loginForm.style.display = "block";
+      regForm.style.display = "none";
+      tabLogin.classList.add("active");
+      tabReg.classList.remove("active");
+    } else {
+      loginForm.style.display = "none";
+      regForm.style.display = "block";
+      tabLogin.classList.remove("active");
+      tabReg.classList.add("active");
+    }
+  }
+
+  async handleLogin(event) {
+    if (event && event.preventDefault) event.preventDefault();
+    const email = document.getElementById("loginEmail").value.trim();
+    const password = document.getElementById("loginPassword").value;
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        this.showToast(data.detail || "Giriş zamanı xəta baş verdi.", "error");
+        return;
+      }
+
+      this.token = data.token;
+      localStorage.setItem("blindgrade_token", this.token);
+      this.currentUser = data.user;
+      this.showToast(`Xoş gəlmisiniz, ${data.user.full_name}!`, "success");
+
+      this.renderHeader();
+      this.activateCabinet(data.user.role);
+      this.loadNotifications();
+    } catch (err) {
+      this.showToast("Serverlə əlaqə qurularkən xəta baş verdi.", "error");
+    }
+  }
+
+  async handleRegister(event) {
+    event.preventDefault();
+    const full_name = document.getElementById("regFullName").value.trim();
+    const email = document.getElementById("regEmail").value.trim();
+    const password = document.getElementById("regPassword").value;
+    const role = document.getElementById("regRole").value;
+    const department = document.getElementById("regDept").value.trim();
+
+    try {
+      const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ full_name, email, password, role, department }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        this.showToast(data.detail || "Qeydiyyat zamanı xəta baş verdi.", "error");
+        return;
+      }
+
+      this.token = data.token;
+      localStorage.setItem("blindgrade_token", this.token);
+      this.currentUser = data.user;
+      this.showToast(`Qeydiyyat tamamlandı. Xoş gəlmisiniz, ${data.user.full_name}!`, "success");
+
+      this.renderHeader();
+      this.activateCabinet(data.user.role);
+      this.loadNotifications();
+    } catch (err) {
+      this.showToast("Qeydiyyat sorğusu göndərilərkən xəta baş verdi.", "error");
+    }
+  }
+
+  logout() {
+    this.token = null;
+    this.currentUser = null;
+    localStorage.removeItem("blindgrade_token");
+    this.showAuthView();
+    this.showToast("Sistemdən çıxış edildi.", "info");
+  }
+
+  showAuthView() {
+    document.getElementById("authView").style.display = "block";
+    document.getElementById("tutorCabinet").style.display = "none";
+    document.getElementById("teacherCabinet").style.display = "none";
+    document.getElementById("studentCabinet").style.display = "none";
+    document.getElementById("userHeaderSection").style.display = "none";
+    document.getElementById("notifBellBtn").style.display = "none";
+  }
+
+  renderHeader() {
+    document.getElementById("authView").style.display = "none";
+    document.getElementById("userHeaderSection").style.display = "flex";
+    document.getElementById("notifBellBtn").style.display = "flex";
+
+    const nameEl = document.getElementById("headerUserName");
+    const roleEl = document.getElementById("headerRoleBadge");
+
+    nameEl.textContent = this.currentUser.full_name;
+
+    const roleMap = {
+      tutor: "Tyutor",
+      teacher: "Müəllim",
+      student: "Tələbə"
+    };
+    roleEl.textContent = roleMap[this.currentUser.role] || this.currentUser.role;
+    roleEl.className = `role-pill role-${this.currentUser.role}`;
+  }
+
+  activateCabinet(role) {
+    document.getElementById("tutorCabinet").style.display = (role === "tutor") ? "block" : "none";
+    document.getElementById("teacherCabinet").style.display = (role === "teacher") ? "block" : "none";
+    document.getElementById("studentCabinet").style.display = (role === "student") ? "block" : "none";
+
+    if (role === "tutor") {
+      this.loadTutorDashboard();
+    } else if (role === "teacher") {
+      this.loadTeacherQueue();
+    } else if (role === "student") {
+      this.loadStudentGrades();
+    }
+  }
+
+  navigateHome() {
+    if (this.currentUser) {
+      this.activateCabinet(this.currentUser.role);
+    } else {
+      this.showAuthView();
+    }
+  }
+
+  // ---------------- NOTIFICATIONS ----------------
+  async loadNotifications() {
+    if (!this.token) return;
+    try {
+      const res = await this.fetchWithAuth("/api/notifications");
+      if (!res.ok) return;
+      const notifications = await res.json();
+
+      const unread = notifications.filter(n => !n.is_read);
+      const countBadge = document.getElementById("notifCountBadge");
+      if (unread.length > 0) {
+        countBadge.textContent = unread.length;
+        countBadge.style.display = "inline-block";
+      } else {
+        countBadge.style.display = "none";
+      }
+
+      const listEl = document.getElementById("notifList");
+      if (notifications.length === 0) {
+        listEl.innerHTML = `<div style="padding: 1.5rem; text-align: center; color: var(--slate-400); font-size: 0.85rem;">Heç bir bildiriş yoxdur.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = notifications.map(n => `
+        <div class="notif-item ${n.is_read ? '' : 'unread'}" onclick="app.markNotificationRead(${n.id})">
+          <div class="notif-item-title">${n.title}</div>
+          <div class="notif-item-msg">${n.message}</div>
+          <div class="notif-item-time">${new Date(n.created_at).toLocaleString("az-AZ")}</div>
+        </div>
+      `).join("");
+    } catch (e) {
+      console.warn("Bildirişləri yükləmək mümkün olmadı:", e);
+    }
+  }
+
+  toggleNotifications() {
+    const dropdown = document.getElementById("notifDropdown");
+    dropdown.classList.toggle("active");
+  }
+
+  async markNotificationRead(id) {
+    try {
+      await this.fetchWithAuth(`/api/notifications/${id}/read`, { method: "POST" });
+      this.loadNotifications();
+    } catch {}
+  }
+
+  async markAllNotificationsRead() {
+    try {
+      await this.fetchWithAuth("/api/notifications/read-all", { method: "POST" });
+      this.loadNotifications();
+      this.showToast("Bütün bildirişlər oxunmuş qeyd edildi.", "info");
+    } catch {}
+  }
+
+  // ---------------- TYUTOR DASHBOARD & WORKFLOW ----------------
+  async loadTutorDashboard() {
+    try {
+      const [coursesRes, examsRes] = await Promise.all([
+        this.fetchWithAuth("/api/courses"),
+        this.fetchWithAuth("/api/exams")
+      ]);
+
+      const courses = await coursesRes.json();
+      const exams = await examsRes.json();
+
+      document.getElementById("tutorCourseCount").textContent = courses.length;
+      document.getElementById("tutorExamCount").textContent = exams.length;
+
+      let gradedCount = 0;
+      let distributedCount = 0;
+      exams.forEach(e => {
+        gradedCount += (e.graded_count || 0);
+        if (e.status === "revealed_and_distributed") distributedCount++;
+      });
+
+      document.getElementById("tutorGradedCount").textContent = gradedCount;
+      document.getElementById("tutorDistributedCount").textContent = distributedCount;
+
+      this.renderTutorExams(exams);
+    } catch (e) {
+      console.error("Tyutor məlumatları yüklənə bilmədi:", e);
+    }
+  }
+
+  renderTutorExams(exams) {
+    const grid = document.getElementById("tutorExamsGrid");
+    if (!grid) return;
+
+    if (exams.length === 0) {
+      grid.innerHTML = `<div style="grid-column: 1/-1; text-align: center; padding: 2rem; background: white; border-radius: var(--radius-md);">Hələ heç bir imtahan yaradılmayıb. Yuxarıdakı "+ Yeni İmtahan" düyməsindən istifadə edin.</div>`;
+      return;
+    }
+
+    grid.innerHTML = exams.map(e => `
+      <div class="card">
+        <div class="card-top">
+          <span class="card-badge badge-${e.exam_type.toLowerCase()}">${e.exam_type}</span>
+          <span class="card-badge ${e.status === 'revealed_and_distributed' ? 'badge-revealed' : 'badge-pending'}">
+            ${e.status_label_az}
+          </span>
+        </div>
+        <div class="card-title">${e.title}</div>
+        <div class="card-course">${e.course_code} - ${e.course_title}</div>
+        <div style="font-size: 0.82rem; color: var(--slate-600); margin-bottom: 0.85rem;">
+          <div>Müəllim: <strong>${e.teacher_name}</strong></div>
+          <div>Vərəq Sayı: <strong>${e.submission_count || 0}</strong> (Yoxlanılıb: ${e.graded_count || 0})</div>
+        </div>
+        <div class="card-footer">
+          <button class="btn btn-sm btn-primary" onclick="app.selectExamForTutor(${e.id})">
+            İmtahanı İdarə Et ➔
+          </button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  async selectExamForTutor(examId) {
+    this.selectedExamId = examId;
+    try {
+      const res = await this.fetchWithAuth(`/api/exams/${examId}/submissions`);
+      const data = await res.json();
+      const exam = data.exam;
+      const submissions = data.submissions;
+
+      document.getElementById("tutorExamDetailPanel").style.display = "block";
+      document.getElementById("tutorSelectedExamTitle").textContent = `${exam.course_code} - ${exam.title} (${exam.exam_type})`;
+      document.getElementById("tutorSelectedExamSub").textContent = `Status: ${exam.status_label_az} | Maksimal Bal: ${exam.max_score} | Yüklənmiş Vərəq: ${submissions.length}`;
+
+      // Render Action Buttons
+      const actionsEl = document.getElementById("tutorExamActionBtns");
+      let actionButtons = `
+        <button class="btn btn-sm btn-primary" onclick="app.openUploadSheetModal(${exam.id})">
+          📄 Vərəq Yüklə (Anonimləşdir)
+        </button>
+      `;
+
+      if (exam.status === "draft") {
+        actionButtons += `
+          <button class="btn btn-sm btn-success" onclick="app.assignExamToTeacher(${exam.id})">
+            🚀 Müəllimə Göndər
+          </button>
+        `;
+      }
+
+      if (exam.status === "graded") {
+        actionButtons += `
+          <button class="btn btn-sm btn-success" onclick="app.revealAndDistributeExam(${exam.id})">
+            🔓 Anonim Nəticələri Aç və Tələbələrə Çatdır
+          </button>
+        `;
+      }
+
+      if (exam.status === "revealed_and_distributed") {
+        actionButtons += `
+          <button class="btn btn-sm btn-secondary" onclick="app.loadBiasAnalytics(${exam.id})">
+            📊 Qərəzsizlik Analitikasını Göstər
+          </button>
+        `;
+      }
+
+      actionsEl.innerHTML = actionButtons;
+
+      // Render Submissions Table
+      const tbody = document.getElementById("tutorSubmissionsTableBody");
+      if (submissions.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 2rem; color: var(--slate-400);">Bu imtahan üçün hələ vərəq yüklənməyib. "+ Vərəq Yüklə" düyməsindən istifadə edin.</td></tr>`;
+      } else {
+        tbody.innerHTML = submissions.map(s => `
+          <tr>
+            <td><strong>${s.student_name}</strong></td>
+            <td style="font-family: monospace; font-size: 0.8rem;">${s.student_email}</td>
+            <td><span class="card-badge badge-anon">${s.anonymous_code}</span></td>
+            <td>
+              <a href="/uploads/${s.file_name}" target="_blank" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem;">
+                📄 ${s.file_name}
+              </a>
+            </td>
+            <td>
+              ${s.total_score !== null ? `<strong style="color: var(--primary); font-size: 1rem;">${s.total_score}</strong> / ${exam.max_score}` : '<span style="color: var(--slate-400);">Yoxlanılmayıb</span>'}
+            </td>
+            <td>
+              <span style="font-size: 0.78rem; padding: 0.2rem 0.5rem; background: var(--slate-100); border-radius: var(--radius-sm);">
+                ${s.activity_tag || 'Məlumat yoxdur'}
+              </span>
+            </td>
+            <td>
+              ${s.total_score !== null ? `
+                <button class="btn btn-sm btn-secondary" onclick="app.viewSubmissionRubricBreakdown(${s.id}, '${s.anonymous_code}', ${JSON.stringify(s.criteria_scores).replace(/"/g, '&quot;')}, '${encodeURIComponent(s.feedback || '')}')">
+                  Rubrik Şərhi
+                </button>
+              ` : '<span style="color: var(--slate-400); font-size: 0.8rem;">Gözləyir</span>'}
+            </td>
+          </tr>
+        `).join("");
+      }
+
+      // If already revealed, auto-load analytics
+      if (exam.status === "revealed_and_distributed") {
+        this.loadBiasAnalytics(exam.id);
+      } else {
+        document.getElementById("biasAnalyticsBox").style.display = "none";
+      }
+
+    } catch (e) {
+      this.showToast("İmtahan detallarını yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  async assignExamToTeacher(examId) {
+    if (!confirm("Bütün imtahan vərəqləri anonimləşdirilərək fənn müəlliminin yoxlama növbəsinə göndəriləcək. Davam edilsin?")) return;
+    try {
+      const res = await this.fetchWithAuth(`/api/exams/${examId}/assign-to-teacher`, { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.selectExamForTutor(examId);
+        this.loadTutorDashboard();
+      } else {
+        this.showToast(data.detail || "Xəta baş verdi.", "error");
+      }
+    } catch {
+      this.showToast("Serverlə əlaqə xətası.", "error");
+    }
+  }
+
+  async revealAndDistributeExam(examId) {
+    if (!confirm("Anonim şifrələr açılacaq və hər bir tələbənin Midterm/Final balı fərdi kabinetinə və bildirişinə çatdırılacaq. Təsdiq edirsiniz?")) return;
+    try {
+      const res = await this.fetchWithAuth(`/api/tutor/exams/${examId}/reveal`, { method: "POST" });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.selectExamForTutor(examId);
+        this.loadTutorDashboard();
+      } else {
+        this.showToast(data.detail || "Xəta baş verdi.", "error");
+      }
+    } catch {
+      this.showToast("Nəticələri açmaq mümkün olmadı.", "error");
+    }
+  }
+
+  async loadBiasAnalytics(examId) {
+    try {
+      const res = await this.fetchWithAuth(`/api/tutor/exams/${examId}/analytics`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const analytics = data.analytics;
+
+      const box = document.getElementById("biasAnalyticsBox");
+      box.style.display = "block";
+
+      document.getElementById("biasInsightText").textContent = analytics.key_insight_az;
+
+      const statsEl = document.getElementById("biasStatsCards");
+      statsEl.innerHTML = `
+        <div class="comparison-card">
+          <div class="stat-title">Sakit / Az İştirak Edən Tələbələr</div>
+          <div class="comparison-metric">
+            <span>Obyektiv Anonim Rubrik Balı:</span>
+            <strong>${analytics.quiet_avg_blind_score}</strong>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-blind" style="width: ${analytics.quiet_avg_blind_score}%"></div>
+          </div>
+          <div class="comparison-metric">
+            <span>Subyektiv İlkin Gözlənti:</span>
+            <strong>${analytics.quiet_avg_prior_impression}</strong>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-prior" style="width: ${analytics.quiet_avg_prior_impression}%"></div>
+          </div>
+          <div style="font-size: 0.8rem; color: #059669; font-weight: 700;">
+            🚀 Obyektiv Qazanc: +${analytics.quiet_boost_points} bal
+          </div>
+        </div>
+
+        <div class="comparison-card">
+          <div class="stat-title">Fəal / Çox Danışan Tələbələr</div>
+          <div class="comparison-metric">
+            <span>Obyektiv Anonim Rubrik Balı:</span>
+            <strong>${analytics.outspoken_avg_blind_score}</strong>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-blind" style="width: ${analytics.outspoken_avg_blind_score}%"></div>
+          </div>
+          <div class="comparison-metric">
+            <span>Subyektiv İlkin Gözlənti:</span>
+            <strong>${analytics.outspoken_avg_prior_impression}</strong>
+          </div>
+          <div class="progress-bar-bg">
+            <div class="progress-bar-fill fill-prior" style="width: ${analytics.outspoken_avg_prior_impression}%"></div>
+          </div>
+          <div style="font-size: 0.8rem; color: var(--slate-600);">
+            Halo effekti aradan qaldırıldı
+          </div>
+        </div>
+      `;
+
+      const tbody = document.getElementById("biasComparisonTableBody");
+      tbody.innerHTML = analytics.comparison_rows.map(r => `
+        <tr>
+          <td><span class="card-badge badge-anon">${r.anonymous_code}</span></td>
+          <td><strong>${r.student_name}</strong></td>
+          <td><span style="font-size: 0.8rem;">${r.activity_tag}</span></td>
+          <td>${r.prior_impression_score}</td>
+          <td><strong style="color: var(--primary);">${r.blind_exam_score}</strong></td>
+          <td>
+            <span style="font-weight: 700; color: ${r.delta > 0 ? '#10b981' : (r.delta < 0 ? '#ef4444' : 'inherit')}">
+              ${r.delta > 0 ? `+${r.delta}` : r.delta}
+            </span>
+          </td>
+          <td><span class="card-badge ${r.delta > 0 ? 'badge-revealed' : 'badge-pending'}">${r.bias_impact_az}</span></td>
+        </tr>
+      `).join("");
+
+    } catch (e) {
+      console.error("Analitika xətası:", e);
+    }
+  }
+
+  // ---------------- MÜƏLLİM WORKFLOW (ANONYMOUS GRADING) ----------------
+  async loadTeacherQueue() {
+    try {
+      const res = await this.fetchWithAuth("/api/teacher/queue");
+      if (!res.ok) return;
+      const data = await res.json();
+      const queue = data.queue;
+
+      const tbody = document.getElementById("teacherQueueTableBody");
+      if (queue.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 2rem; color: var(--slate-400);">Yoxlama növbənizdə heç bir vərəq yoxdur. Tyutor tərəfindən göndəriləndə burada əks olunacaq.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = queue.map(item => `
+        <tr>
+          <td><span class="card-badge badge-anon">${item.anonymous_code}</span></td>
+          <td>${item.course_code} - ${item.course_title}</td>
+          <td><span class="card-badge badge-${item.exam_type.toLowerCase()}">${item.exam_type}</span></td>
+          <td>
+            <a href="/uploads/${item.file_name}" target="_blank" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem;">
+              📄 ${item.file_name}
+            </a>
+          </td>
+          <td>
+            <span class="card-badge ${item.total_score !== null ? 'badge-revealed' : 'badge-pending'}">
+              ${item.total_score !== null ? 'Yoxlanılıb' : 'Yoxlama Gözləyir'}
+            </span>
+          </td>
+          <td>
+            ${item.total_score !== null ? `<strong style="color: var(--primary); font-size: 1.05rem;">${item.total_score}</strong> / ${item.max_score}` : '<span style="color: var(--slate-400);">-</span>'}
+          </td>
+          <td>
+            <button class="btn btn-sm btn-primary" onclick="app.openGradeModal(${item.submission_id})">
+              ✍️ Rubrik ilə Yoxla
+            </button>
+          </td>
+        </tr>
+      `).join("");
+    } catch (e) {
+      this.showToast("Müəllim növbəsini yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  async openGradeModal(submissionId) {
+    try {
+      const res = await this.fetchWithAuth(`/api/teacher/submissions/${submissionId}`);
+      if (!res.ok) {
+        this.showToast("Vərəq tapılmadı.", "error");
+        return;
+      }
+      const sub = await res.json();
+
+      document.getElementById("gradeSubmissionId").value = sub.submission_id;
+      document.getElementById("gradeModalTitle").textContent = `${sub.course_code} - ${sub.exam_title} (${sub.exam_type})`;
+      document.getElementById("gradeModalAnonCode").textContent = `Anonim İmtahan Kodu: ${sub.anonymous_code} (Maksimal Bal: ${sub.max_score})`;
+      document.getElementById("gradeModalFileName").textContent = sub.file_name;
+      document.getElementById("gradeModalPreview").textContent = sub.content_preview || "Tələbə həlli";
+      this.currentSubmissionPreviewUrl = `/uploads/${sub.file_name}`;
+
+      // Rubric criteria setup
+      this.currentRubricCriteria = sub.rubric || [];
+      const container = document.getElementById("rubricCriteriaContainer");
+
+      const existingScoresMap = {};
+      if (sub.criteria_scores && Array.isArray(sub.criteria_scores)) {
+        sub.criteria_scores.forEach(cs => {
+          existingScoresMap[cs.name] = cs.points;
+        });
+      }
+
+      container.innerHTML = this.currentRubricCriteria.map((c, idx) => {
+        const val = existingScoresMap[c.name] !== undefined ? existingScoresMap[c.name] : Math.round(c.max_points * 0.8);
+        return `
+          <div style="background: var(--slate-50); border: 1px solid var(--slate-200); border-radius: var(--radius-sm); padding: 0.85rem; margin-bottom: 0.75rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.35rem;">
+              <label style="font-weight: 700; font-size: 0.85rem; color: var(--slate-800);">
+                ${c.name}
+              </label>
+              <span style="font-size: 0.8rem; font-weight: 700; color: var(--primary);">
+                Maksimum: ${c.max_points} bal
+              </span>
+            </div>
+            <p style="font-size: 0.75rem; color: var(--slate-600); margin-bottom: 0.5rem;">${c.description || ''}</p>
+            <div style="display: flex; gap: 0.75rem; align-items: center;">
+              <input type="range" min="0" max="${c.max_points}" step="1" value="${val}" class="rubric-slider" data-idx="${idx}" oninput="app.updateRubricSlider(${idx}, this.value)" style="flex: 1;">
+              <input type="number" min="0" max="${c.max_points}" step="1" value="${val}" class="form-input rubric-num" id="critNum_${idx}" data-idx="${idx}" oninput="app.updateRubricNumber(${idx}, this.value)" style="width: 80px; text-align: center; font-weight: 700;">
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      document.getElementById("gradeFeedback").value = sub.feedback || "";
+      this.recalculateTotalScore();
+
+      document.getElementById("gradeSheetModal").classList.add("active");
+    } catch {
+      this.showToast("Qiymətləndirmə pəncərəsini açmaq mümkün olmadı.", "error");
+    }
+  }
+
+  updateRubricSlider(idx, val) {
+    const numInput = document.getElementById(`critNum_${idx}`);
+    if (numInput) numInput.value = val;
+    this.recalculateTotalScore();
+  }
+
+  updateRubricNumber(idx, val) {
+    const slider = document.querySelector(`.rubric-slider[data-idx="${idx}"]`);
+    if (slider) slider.value = val;
+    this.recalculateTotalScore();
+  }
+
+  recalculateTotalScore() {
+    let total = 0;
+    this.currentRubricCriteria.forEach((c, idx) => {
+      const numInput = document.getElementById(`critNum_${idx}`);
+      const val = numInput ? parseFloat(numInput.value) || 0 : 0;
+      total += val;
+    });
+    document.getElementById("calculatedTotalScore").textContent = total.toFixed(1);
+  }
+
+  viewCurrentExamSheet() {
+    if (this.currentSubmissionPreviewUrl) {
+      window.open(this.currentSubmissionPreviewUrl, "_blank");
+    }
+  }
+
+  async handleSaveGrade(event) {
+    event.preventDefault();
+    const submissionId = document.getElementById("gradeSubmissionId").value;
+    const feedback = document.getElementById("gradeFeedback").value.trim();
+
+    const criteria_scores = this.currentRubricCriteria.map((c, idx) => {
+      const numInput = document.getElementById(`critNum_${idx}`);
+      const points = numInput ? parseFloat(numInput.value) || 0 : 0;
+      return {
+        name: c.name,
+        max_points: c.max_points,
+        points: points
+      };
+    });
+
+    try {
+      const res = await this.fetchWithAuth(`/api/teacher/submissions/${submissionId}/grade`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ criteria_scores, feedback }),
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.closeModal("gradeSheetModal");
+        this.loadTeacherQueue();
+      } else {
+        this.showToast(data.detail || "Xəta baş verdi.", "error");
+      }
+    } catch {
+      this.showToast("Qiymət saxlanılarkən xəta baş verdi.", "error");
+    }
+  }
+
+  // ---------------- TƏLƏBƏ ŞƏXSİ KABİNETİ ----------------
+  async loadStudentGrades() {
+    try {
+      const res = await this.fetchWithAuth("/api/student/grades");
+      if (!res.ok) return;
+      const data = await res.json();
+
+      document.getElementById("studentCourseCount").textContent = data.summary.enrolled_courses_count;
+      document.getElementById("studentGradedExamsCount").textContent = data.summary.graded_exams_count;
+      document.getElementById("studentAvgGrade").textContent = data.summary.average_revealed_score;
+
+      const container = document.getElementById("studentCoursesList");
+      if (data.courses.length === 0) {
+        container.innerHTML = `<div style="text-align: center; padding: 2rem; background: white; border-radius: var(--radius-md);">Hələ heç bir fənn qeydiyyatınız tapılmadı.</div>`;
+        return;
+      }
+
+      container.innerHTML = data.courses.map(c => `
+        <div class="student-course-card">
+          <div class="student-course-header">
+            <div>
+              <h3 style="font-size: 1.15rem; font-weight: 700;">${c.course_code} - ${c.course_title}</h3>
+              <p style="font-size: 0.78rem; opacity: 0.85;">Semestr: ${c.semester} | Müəllim: ${c.teacher_name} | Tyutor: ${c.tutor_name}</p>
+            </div>
+          </div>
+
+          <div class="student-exams-row">
+            <!-- Midterm Pane -->
+            <div class="student-exam-pane">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                <span class="card-badge badge-midterm" style="font-size: 0.8rem;">Midterm (Aralıq)</span>
+                <span class="card-badge ${c.midterm && c.midterm.is_revealed ? 'badge-revealed' : 'badge-pending'}">
+                  ${c.midterm ? c.midterm.status_label_az : 'İmtahan Yoxdur'}
+                </span>
+              </div>
+
+              ${c.midterm ? `
+                <div class="grade-display">
+                  <span class="big-score">${c.midterm.is_revealed && c.midterm.total_score !== null ? c.midterm.total_score : '••'}</span>
+                  <span class="max-score-sub">/ ${c.midterm.max_score} bal</span>
+                </div>
+
+                ${c.midterm.is_revealed && c.midterm.criteria_scores ? `
+                  <div class="rubric-criteria-list">
+                    <strong style="display: block; margin-bottom: 0.35rem; color: var(--slate-700);">Rubrik Qiymətləndirməsi:</strong>
+                    ${c.midterm.criteria_scores.map(cs => `
+                      <div class="rubric-item">
+                        <span>${cs.name}</span>
+                        <strong>${cs.points} / ${cs.max_points}</strong>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ''}
+
+                ${c.midterm.is_revealed && c.midterm.feedback ? `
+                  <div style="margin-top: 0.85rem; padding: 0.75rem; background: #f8fafc; border-left: 3px solid var(--accent); border-radius: 0 4px 4px 0; font-size: 0.82rem;">
+                    <strong>Müəllim Rəyi:</strong> ${c.midterm.feedback}
+                  </div>
+                ` : ''}
+              ` : `
+                <div style="color: var(--slate-400); font-size: 0.85rem; padding: 1.5rem 0;">Aralıq imtahanı qeydə alınmayıb.</div>
+              `}
+            </div>
+
+            <!-- Final Pane -->
+            <div class="student-exam-pane">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                <span class="card-badge badge-final" style="font-size: 0.8rem;">Final (Yekun)</span>
+                <span class="card-badge ${c.final && c.final.is_revealed ? 'badge-revealed' : 'badge-pending'}">
+                  ${c.final ? c.final.status_label_az : 'İmtahan Yoxdur'}
+                </span>
+              </div>
+
+              ${c.final ? `
+                <div class="grade-display">
+                  <span class="big-score">${c.final.is_revealed && c.final.total_score !== null ? c.final.total_score : '••'}</span>
+                  <span class="max-score-sub">/ ${c.final.max_score} bal</span>
+                </div>
+
+                ${c.final.is_revealed && c.final.criteria_scores ? `
+                  <div class="rubric-criteria-list">
+                    <strong style="display: block; margin-bottom: 0.35rem; color: var(--slate-700);">Rubrik Qiymətləndirməsi:</strong>
+                    ${c.final.criteria_scores.map(cs => `
+                      <div class="rubric-item">
+                        <span>${cs.name}</span>
+                        <strong>${cs.points} / ${cs.max_points}</strong>
+                      </div>
+                    `).join("")}
+                  </div>
+                ` : ''}
+
+                ${c.final.is_revealed && c.final.feedback ? `
+                  <div style="margin-top: 0.85rem; padding: 0.75rem; background: #f8fafc; border-left: 3px solid var(--accent); border-radius: 0 4px 4px 0; font-size: 0.82rem;">
+                    <strong>Müəllim Rəyi:</strong> ${c.final.feedback}
+                  </div>
+                ` : ''}
+              ` : `
+                <div style="color: var(--slate-400); font-size: 0.85rem; padding: 1.5rem 0;">Yekun imtahanı qeydə alınmayıb.</div>
+              `}
+            </div>
+          </div>
+        </div>
+      `).join("");
+
+    } catch (e) {
+      this.showToast("Tələbə nəticələrini yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  // ---------------- MODAL MANAGEMENT ----------------
+  async openUploadSheetModal(examId) {
+    document.getElementById("uploadExamId").value = examId;
+    const select = document.getElementById("uploadStudentSelect");
+    select.innerHTML = "<option>Yüklənir...</option>";
+
+    try {
+      const res = await this.fetchWithAuth("/api/students-list");
+      const students = await res.json();
+      select.innerHTML = students.map(s => `
+        <option value="${s.id}">${s.full_name} (${s.email})</option>
+      `).join("");
+
+      document.getElementById("uploadSheetModal").classList.add("active");
+    } catch {
+      this.showToast("Tələbə siyahısını almaq mümkün olmadı.", "error");
+    }
+  }
+
+  async handleUploadSubmission(event) {
+    event.preventDefault();
+    const examId = document.getElementById("uploadExamId").value;
+    const studentId = document.getElementById("uploadStudentSelect").value;
+    const notes = document.getElementById("uploadNotes").value;
+    const fileInput = document.getElementById("uploadFileInput");
+
+    const formData = new FormData();
+    formData.append("student_id", studentId);
+    formData.append("preview_notes", notes);
+    if (fileInput.files.length > 0) {
+      formData.append("file", fileInput.files[0]);
+    }
+
+    try {
+      const res = await fetch(`/api/exams/${examId}/upload-submission`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${this.token}`
+        },
+        body: formData
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.closeModal("uploadSheetModal");
+        this.selectExamForTutor(examId);
+      } else {
+        this.showToast(data.detail || "Xəta baş verdi.", "error");
+      }
+    } catch {
+      this.showToast("Fayl yüklənərkən xəta baş verdi.", "error");
+    }
+  }
+
+  async openNewCourseModal() {
+    const select = document.getElementById("courseTeacherSelect");
+    select.innerHTML = "<option>Müəllimlər yüklənir...</option>";
+
+    try {
+      const res = await this.fetchWithAuth("/api/teachers-list");
+      const teachers = await res.json();
+      select.innerHTML = teachers.map(t => `
+        <option value="${t.id}">${t.full_name} (${t.email})</option>
+      `).join("");
+      document.getElementById("newCourseModal").classList.add("active");
+    } catch {
+      this.showToast("Müəllim siyahısını yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  async handleCreateCourse(event) {
+    event.preventDefault();
+    const code = document.getElementById("courseCode").value.trim();
+    const title = document.getElementById("courseTitle").value.trim();
+    const semester = document.getElementById("courseSemester").value.trim();
+    const teacher_id = parseInt(document.getElementById("courseTeacherSelect").value, 10);
+
+    try {
+      const res = await this.fetchWithAuth("/api/courses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, title, semester, teacher_id })
+      });
+      if (res.ok) {
+        this.showToast("Yeni fənn uğurla əlavə edildi.", "success");
+        this.closeModal("newCourseModal");
+        this.loadTutorDashboard();
+      } else {
+        const d = await res.json();
+        this.showToast(d.detail || "Fənn yaradıla bilmədi.", "error");
+      }
+    } catch {
+      this.showToast("Serverlə əlaqə qurulmadı.", "error");
+    }
+  }
+
+  async openNewExamModal() {
+    const select = document.getElementById("examCourseSelect");
+    select.innerHTML = "<option>Fənlər yüklənir...</option>";
+
+    try {
+      const res = await this.fetchWithAuth("/api/courses");
+      const courses = await res.json();
+      select.innerHTML = courses.map(c => `
+        <option value="${c.id}">${c.code} - ${c.title}</option>
+      `).join("");
+      document.getElementById("newExamModal").classList.add("active");
+    } catch {
+      this.showToast("Fənlər siyahısını yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  async handleCreateExam(event) {
+    event.preventDefault();
+    const course_id = parseInt(document.getElementById("examCourseSelect").value, 10);
+    const title = document.getElementById("examTitle").value.trim();
+    const exam_type = document.getElementById("examTypeSelect").value;
+
+    const rubricRows = document.querySelectorAll("#newExamRubricList .rubric-row");
+    const rubric = [];
+    let totalMax = 0;
+    rubricRows.forEach(row => {
+      const name = row.querySelector(".crit-name").value.trim();
+      const points = parseFloat(row.querySelector(".crit-points").value) || 0;
+      if (name && points > 0) {
+        rubric.push({ name, max_points: points });
+        totalMax += points;
+      }
+    });
+
+    try {
+      const res = await this.fetchWithAuth("/api/exams", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ course_id, title, exam_type, max_score: totalMax, rubric })
+      });
+
+      if (res.ok) {
+        this.showToast("İmtahan və qiymətləndirmə rubriki uğurla yaradıldı.", "success");
+        this.closeModal("newExamModal");
+        this.loadTutorDashboard();
+      } else {
+        const d = await res.json();
+        this.showToast(d.detail || "İmtahan yaradıla bilmədi.", "error");
+      }
+    } catch {
+      this.showToast("Serverlə əlaqə xətası.", "error");
+    }
+  }
+
+  closeModal(modalId) {
+    document.getElementById(modalId).classList.remove("active");
+  }
+
+  // ---------------- TOAST NOTIFICATION HELPER ----------------
+  showToast(message, type = "info") {
+    const container = document.getElementById("toastContainer");
+    if (!container) return;
+
+    const toast = document.createElement("div");
+    toast.className = `toast toast-${type}`;
+    const icon = type === "success" ? "✅" : (type === "error" ? "❌" : "ℹ️");
+    toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+    container.appendChild(toast);
+
+    setTimeout(() => {
+      toast.style.animation = "slideIn 0.3s reverse ease";
+      setTimeout(() => toast.remove(), 280);
+    }, 4000);
+  }
+}
+
+// Global instance
+const app = new BlindGradeApp();

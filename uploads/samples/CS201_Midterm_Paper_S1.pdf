@@ -1,0 +1,6 @@
+=== BAKI DÖVLƏT UNİVERSİTETİ / İMTAHAN VƏRƏQİ ===
+Fənn: CS201 Alqoritmlər və Məlumat Strukturları
+Sual 1: Qırmızı-Qara Ağaclar (Red-Black Trees) balansı və rotasiya addımları.
+Həll: Sol və sağ rotasiyalar ətraflı qrafiklərlə təsvir edilib. Vaxt mürəkkəbliyi O(log n).
+Sual 2: Dynamic Programming - Ən uzun artan ardıcıllıq (LIS).
+Həll: O(n log n) binar axtarış optimizasiyası ilə yazılmışdır.

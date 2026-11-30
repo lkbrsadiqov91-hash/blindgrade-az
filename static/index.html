@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#1e3a8a">
+  <title>BlindGrade AZ - İmtahan və Qiymətləndirmə Portalı</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/static/styles.css">
+  <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
+</head>
+<body>
+
+  <!-- Top Navigation Bar -->
+  <header class="navbar">
+    <div class="brand" onclick="app.navigateHome()">
+      <div class="brand-icon">🎓</div>
+      <div class="brand-text">
+        <h1>BlindGrade AZ</h1>
+        <p>Anonim İmtahan və Qiymətləndirmə Portalı</p>
+      </div>
+    </div>
+
+    <div class="nav-actions">
+      <!-- PWA Install Button -->
+      <button id="pwaInstallBtn" class="btn-pwa-install" style="display: none;" onclick="app.triggerPwaInstall()">
+        📲 Tətbiqi Yüklə
+      </button>
+
+      <!-- Notifications Bell -->
+      <button class="notif-bell-btn" id="notifBellBtn" onclick="app.toggleNotifications()" title="Bildirişlər" style="display: none;">
+        🔔
+        <span class="notif-count" id="notifCountBadge" style="display: none;">0</span>
+      </button>
+
+      <!-- Notification Dropdown -->
+      <div class="notif-dropdown" id="notifDropdown">
+        <div class="notif-header">
+          <span>Bildirişlər</span>
+          <button class="btn btn-sm btn-secondary" onclick="app.markAllNotificationsRead()">Hamısını Oxunmuş Et</button>
+        </div>
+        <div class="notif-list" id="notifList">
+          <!-- Rendered via JS -->
+        </div>
+      </div>
+
+      <!-- Current User Profile & Logout -->
+      <div id="userHeaderSection" style="display: none; align-items: center; gap: 0.75rem;">
+        <div class="user-badge">
+          <span id="headerUserName">İstifadəçi</span>
+          <span class="role-pill" id="headerRoleBadge">Rol</span>
+        </div>
+        <button class="btn-logout" onclick="app.logout()">Çıxış</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Container -->
+  <main class="main-wrapper">
+
+    <!-- ================= AUTH VIEW ================= -->
+    <section id="authView" class="auth-container">
+      <div class="auth-header">
+        <h2>Universitet Şəxsi Kabinetinə Giriş</h2>
+        <p>Tyutor, Müəllim və Tələbə üçün təhlükəsiz və anonim qiymətləndirmə platforması</p>
+      </div>
+
+      <div class="auth-body">
+        <!-- Quick Demo Switcher -->
+        <div class="demo-accounts-box">
+          <div class="demo-title">⚡ Sürətli Test Girişi (Nümunəvi Universitet Hesabları)</div>
+          <div class="demo-cards-grid" id="demoAccountsGrid">
+            <!-- Rendered by app.js -->
+          </div>
+        </div>
+
+        <!-- Auth Tabs (Giriş / Qeydiyyat) -->
+        <div class="tabs">
+          <button class="tab-btn active" id="tabLoginBtn" onclick="app.switchAuthTab('login')">Daxil Ol</button>
+          <button class="tab-btn" id="tabRegisterBtn" onclick="app.switchAuthTab('register')">Yeni Qeydiyyat</button>
+        </div>
+
+        <!-- Login Form -->
+        <form id="loginForm" onsubmit="app.handleLogin(event)">
+          <div class="form-group">
+            <label for="loginEmail">Universitet E-poçtu</label>
+            <input type="email" id="loginEmail" class="form-input" placeholder="məs: ku312313@univer.edu.az" required>
+          </div>
+          <div class="form-group">
+            <label for="loginPassword">Şifrə</label>
+            <input type="password" id="loginPassword" class="form-input" placeholder="••••••••" required>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 0.5rem;">
+            Daxil Ol ➔
+          </button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="registerForm" style="display: none;" onsubmit="app.handleRegister(event)">
+          <div class="form-group">
+            <label for="regFullName">Ad və Soyad</label>
+            <input type="text" id="regFullName" class="form-input" placeholder="məs: Murad Hüseynov" required>
+          </div>
+          <div class="form-group">
+            <label for="regEmail">Universitet E-poçtu</label>
+            <input type="email" id="regEmail" class="form-input" placeholder="ad.soyad@univer.edu.az" required>
+          </div>
+          <div class="form-group">
+            <label for="regPassword">Şifrə (minimum 6 simvol)</label>
+            <input type="password" id="regPassword" class="form-input" placeholder="Şifrəniz" minlength="6" required>
+          </div>
+          <div class="form-group">
+            <label for="regRole">Universitet Rolu</label>
+            <select id="regRole" class="form-select" required>
+              <option value="student">Tələbə (Şəxsi Nəticələr və İmtahanlar)</option>
+              <option value="teacher">Müəllim (Anonim Yoxlayıcı)</option>
+              <option value="tutor">Tyutor (İmtahan Koordinatoru)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="regDept">Fakültə / Kafedra</label>
+            <input type="text" id="regDept" class="form-input" value="Kompüter Elmləri və Mühəndisliyi">
+          </div>
+          <button type="submit" class="btn btn-success" style="width: 100%; margin-top: 0.5rem;">
+            Qeydiyyatı Tamamla ➔
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ================= TYUTOR KABİNETİ ================= -->
+    <section id="tutorCabinet" class="cabinet-section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Tyutor Kabineti (İmtahan və Nəticə Koordinatoru)</h2>
+          <p class="section-subtitle">İmtahanların təşkili, vərəqlərin anonimləşdirilməsi və nəticələrin tələbələrə çatdırılması</p>
+        </div>
+        <div style="display: flex; gap: 0.5rem;">
+          <button class="btn btn-secondary" onclick="app.openNewCourseModal()">+ Yeni Fənn</button>
+          <button class="btn btn-primary" onclick="app.openNewExamModal()">+ Yeni İmtahan</button>
+        </div>
+      </div>
+
+      <!-- Stats Grid -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-title">Fənlər</div>
+          <div class="stat-value" id="tutorCourseCount">0</div>
+          <div class="stat-sub">Aktiv semestr</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">İmtahanlar</div>
+          <div class="stat-value" id="tutorExamCount">0</div>
+          <div class="stat-sub">Midterm & Final</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">Yoxlama Vəziyyəti</div>
+          <div class="stat-value" id="tutorGradedCount" style="color: var(--accent);">0</div>
+          <div class="stat-sub">Vərəqlər üzrə</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">Çatdırılan Nəticələr</div>
+          <div class="stat-value" id="tutorDistributedCount" style="color: var(--success);">0</div>
+          <div class="stat-sub">Tələbə kabinetinə ötürülüb</div>
+        </div>
+      </div>
+
+      <!-- Exams List -->
+      <h3 style="margin-bottom: 1rem; font-size: 1.15rem;">İmtahanlar və İdarəetmə Paneli</h3>
+      <div class="cards-grid" id="tutorExamsGrid">
+        <!-- Rendered via JS -->
+      </div>
+
+      <!-- Exam Submissions Detail View (When an exam is selected) -->
+      <div id="tutorExamDetailPanel" style="display: none; margin-top: 2rem;">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title" id="tutorSelectedExamTitle">İmtahan Vərəqləri və Anonim Kodlar</h3>
+            <p class="section-subtitle" id="tutorSelectedExamSub">Status və Qiymətləndirmə</p>
+          </div>
+          <div style="display: flex; gap: 0.5rem;" id="tutorExamActionBtns">
+            <!-- Dynamic Actions (Vərəq Yüklə, Müəllimə Göndər, Aç və Payla) -->
+          </div>
+        </div>
+
+        <div class="table-responsive">
+          <table class="portal-table">
+            <thead>
+              <tr>
+                <th>Tələbə</th>
+                <th>E-poçt</th>
+                <th>Anonim Kod</th>
+                <th>İmtahan Vərəqi</th>
+                <th>Toplanan Bal</th>
+                <th>Fəallıq Statusu</th>
+                <th>Əməliyyat</th>
+              </tr>
+            </thead>
+            <tbody id="tutorSubmissionsTableBody">
+              <!-- Rendered via JS -->
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Bias and Fairness Analytics Area -->
+        <div id="biasAnalyticsBox" class="analytics-box" style="display: none;">
+          <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--primary);">
+            📊 Qərəzsizlik və Obyektivlik Analitikası (Fairness & Bias Analytics)
+          </h3>
+          <p style="font-size: 0.85rem; color: var(--slate-600); margin-bottom: 1.25rem;">
+            Anonim rubrik qiymətləndirilməsinin tələbənin fərdi potensialına və subyektiv auditoriya təəssüratına təsiri:
+          </p>
+
+          <div class="insight-callout">
+            <h4>💡 Sistem İnsaytı</h4>
+            <p id="biasInsightText">Analitika hesablanır...</p>
+          </div>
+
+          <div class="comparison-grid" id="biasStatsCards">
+            <!-- Comparison cards rendered by JS -->
+          </div>
+
+          <h4 style="font-size: 0.95rem; margin-bottom: 0.75rem;">Fərdi Tələbələr Üzrə Obyektivlik Müqayisəsi:</h4>
+          <div class="table-responsive">
+            <table class="portal-table">
+              <thead>
+                <tr>
+                  <th>Anonim Kod</th>
+                  <th>Tələbə</th>
+                  <th>Auditoriya Davranışı</th>
+                  <th>Subyektiv İlkin Gözlənti</th>
+                  <th>Obyektiv Anonim İmtahan Balı</th>
+                  <th>Fərq (Delta)</th>
+                  <th>Nəticə</th>
+                </tr>
+              </thead>
+              <tbody id="biasComparisonTableBody">
+                <!-- Rendered by JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= MÜƏLLİM KABİNETİ ================= -->
+    <section id="teacherCabinet" class="cabinet-section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Müəllim Kabineti (Anonim Yoxlama Növbəsi)</h2>
+          <p class="section-subtitle">Yalnız anonim şifrələnmiş vərəqlər (tələbə adları qapalı saxlanılır)</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="app.loadTeacherQueue()">🔄 Yenilə</button>
+      </div>
+
+      <!-- Privacy Guarantee Notice Banner -->
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #16a34a; padding: 0.9rem 1.25rem; border-radius: var(--radius-sm); margin-bottom: 1.5rem;">
+        <strong style="color: #166534; font-size: 0.9rem;">🔒 Tam Anonimlik Təminatı:</strong>
+        <p style="font-size: 0.84rem; color: #14532d; margin-top: 0.2rem;">
+          Bu kabinetdə heç bir tələbə adı, soyadı və ya şəxsi e-poçt ünvanı göstərilmir. Hər bir imtahan vərəqi yalnız unikal <strong>ANON-XXXX</strong> kodu ilə işarələnmişdir. Zəhmət olmasa rubrik meyarları üzrə obyektiv qiymətləndirmə aparın.
+        </p>
+      </div>
+
+      <!-- Teacher Queue Table -->
+      <div class="table-responsive">
+        <table class="portal-table">
+          <thead>
+            <tr>
+              <th>Anonim Kod</th>
+              <th>Fənn</th>
+              <th>İmtahan Növü</th>
+              <th>İmtahan Vərəqi</th>
+              <th>Status</th>
+              <th>Qiymət</th>
+              <th>Əməliyyat</th>
+            </tr>
+          </thead>
+          <tbody id="teacherQueueTableBody">
+            <!-- Rendered by JS -->
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ================= TƏLƏBƏ KABİNETİ ================= -->
+    <section id="studentCabinet" class="cabinet-section">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Tələbə Şəxsi Kabineti</h2>
+          <p class="section-subtitle">Fərdi fənləriniz, Midterm və Final ballarınız və müəllim rəyləri</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="app.loadStudentGrades()">🔄 Yenilə</button>
+      </div>
+
+      <!-- Student Stats -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-title">Fənn Sayı</div>
+          <div class="stat-value" id="studentCourseCount">0</div>
+          <div class="stat-sub">Qeydiyyatda olan fənlər</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">Elan Edilmiş İmtahanlar</div>
+          <div class="stat-value" id="studentGradedExamsCount" style="color: var(--accent);">0</div>
+          <div class="stat-sub">Açıqlanmış ballar</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-title">Orta Nəticə (GPA)</div>
+          <div class="stat-value" id="studentAvgGrade" style="color: var(--success);">0.0</div>
+          <div class="stat-sub">100 ballıq şkala üzrə</div>
+        </div>
+      </div>
+
+      <!-- Privacy Notice for Student -->
+      <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; padding: 0.85rem 1.15rem; border-radius: var(--radius-sm); margin-bottom: 1.5rem; font-size: 0.82rem; color: #1e40af;">
+        🛡️ <strong>Şəxsi Giriş və Məlumat Məxfiliyi:</strong> Siz yalnız öz şəxsi fənlərinizi, Midterm və Final imtahan nəticələrinizi görə bilərsiniz. Heç bir digər tələbənin balları və ya anonim kodları sizin kabinetinizdə göstərilmir.
+      </div>
+
+      <!-- Student Courses and Grades Container -->
+      <div id="studentCoursesList">
+        <!-- Rendered via JS -->
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ================= MODALS ================= -->
+
+  <!-- Modal: Upload Student Exam Sheet (Tyutor) -->
+  <div class="modal-overlay" id="uploadSheetModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">İmtahan Vərəqi Yüklə və Anonim Kod Təyin Et</h3>
+        <button class="modal-close" onclick="app.closeModal('uploadSheetModal')">&times;</button>
+      </div>
+      <form id="uploadSheetForm" onsubmit="app.handleUploadSubmission(event)">
+        <div class="modal-body">
+          <input type="hidden" id="uploadExamId">
+          <div class="form-group">
+            <label for="uploadStudentSelect">Tələbə Seçin</label>
+            <select id="uploadStudentSelect" class="form-select" required>
+              <!-- Populated via JS -->
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="uploadFileInput">İmtahan Vərəqi Faylı (.pdf, .png, .jpg)</label>
+            <input type="file" id="uploadFileInput" class="form-input" accept=".pdf,.png,.jpg,.jpeg">
+            <small style="color: var(--slate-400);">Fayl seçilməsə, avtomatik nümunəvi imtahan vərəqi yaradılacaq.</small>
+          </div>
+          <div class="form-group">
+            <label for="uploadNotes">Tələbənin İmtahan Həlli / Cavab İcmalı</label>
+            <textarea id="uploadNotes" class="form-textarea" rows="3" placeholder="Sual və tapşırıqların həlli üzrə qısa qeyd..."></textarea>
+          </div>
+          <div style="background: var(--slate-50); padding: 0.75rem; border-radius: var(--radius-sm); font-size: 0.8rem; color: var(--slate-600);">
+            ℹ️ Vərəq yüklənən kimi sistem tərəfindən dərhal unikal <strong>ANON-XXXX</strong> kodu generasiya olunacaq. Müəllimə yalnız bu kod ötürüləcək.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('uploadSheetModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">Yüklə və Anonimləşdir</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Teacher Rubric Grading Modal -->
+  <div class="modal-overlay" id="gradeSheetModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="gradeModalTitle">Anonim Vərəqin Qiymətləndirilməsi</h3>
+          <p style="font-size: 0.8rem; color: var(--slate-600);" id="gradeModalAnonCode">ANON-????</p>
+        </div>
+        <button class="modal-close" onclick="app.closeModal('gradeSheetModal')">&times;</button>
+      </div>
+      <form id="gradeSheetForm" onsubmit="app.handleSaveGrade(event)">
+        <div class="modal-body">
+          <input type="hidden" id="gradeSubmissionId">
+
+          <!-- Exam Sheet Preview Link -->
+          <div style="background: var(--slate-50); border: 1px solid var(--slate-200); border-radius: var(--radius-sm); padding: 0.85rem; margin-bottom: 1.25rem; display: flex; justify-content: space-between; align-items: center;">
+            <div>
+              <div style="font-weight: 600; font-size: 0.88rem;" id="gradeModalFileName">İmtahan Vərəqi.pdf</div>
+              <div style="font-size: 0.75rem; color: var(--slate-400);" id="gradeModalPreview">Həll mətni...</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-secondary" onclick="app.viewCurrentExamSheet()">📄 Vərəqi Aç</button>
+          </div>
+
+          <!-- Dynamic Rubric Criteria -->
+          <h4 style="font-size: 0.95rem; font-weight: 700; margin-bottom: 0.75rem;">Rubrik Meyarları üzrə Qiymətləndirmə:</h4>
+          <div id="rubricCriteriaContainer">
+            <!-- Dynamic criteria inputs -->
+          </div>
+
+          <div style="display: flex; justify-content: space-between; align-items: center; background: #eff6ff; padding: 0.85rem; border-radius: var(--radius-sm); margin: 1rem 0;">
+            <span style="font-weight: 700; font-size: 0.95rem; color: var(--primary);">Yekun Hesablanmış Bal:</span>
+            <span style="font-size: 1.4rem; font-weight: 800; color: var(--primary);" id="calculatedTotalScore">0.0</span>
+          </div>
+
+          <div class="form-group">
+            <label for="gradeFeedback">Tələbə üçün Konstruktiv Rəy və İzah</label>
+            <textarea id="gradeFeedback" class="form-textarea" rows="3" placeholder="Tələbənin güclü tərəfləri və təkmilləşdirməli olduğu məqamlar..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('gradeSheetModal')">Bağla</button>
+          <button type="submit" class="btn btn-success">Yoxlamanı Təsdiqlə və Göndər</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create New Course (Tutor) -->
+  <div class="modal-overlay" id="newCourseModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Yeni Fənn Əlavə Et</h3>
+        <button class="modal-close" onclick="app.closeModal('newCourseModal')">&times;</button>
+      </div>
+      <form id="newCourseForm" onsubmit="app.handleCreateCourse(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="courseCode">Fənn Kodu</label>
+            <input type="text" id="courseCode" class="form-input" placeholder="məs: CS401" required>
+          </div>
+          <div class="form-group">
+            <label for="courseTitle">Fənnin Adı</label>
+            <input type="text" id="courseTitle" class="form-input" placeholder="məs: Süni İntellekt və Maşın Öyrənməsi" required>
+          </div>
+          <div class="form-group">
+            <label for="courseSemester">Semestr</label>
+            <input type="text" id="courseSemester" class="form-input" value="2026 Payız" required>
+          </div>
+          <div class="form-group">
+            <label for="courseTeacherSelect">Fənn Müəllimi</label>
+            <select id="courseTeacherSelect" class="form-select" required>
+              <!-- Filled via JS -->
+            </select>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('newCourseModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">Fənni Yarat</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create New Exam (Tutor) -->
+  <div class="modal-overlay" id="newExamModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Yeni İmtahan Yarat (Rubrik ilə)</h3>
+        <button class="modal-close" onclick="app.closeModal('newExamModal')">&times;</button>
+      </div>
+      <form id="newExamForm" onsubmit="app.handleCreateExam(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="examCourseSelect">Fənn Seçin</label>
+            <select id="examCourseSelect" class="form-select" required>
+              <!-- Filled via JS -->
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="examTitle">İmtahanın Başlığı</label>
+            <input type="text" id="examTitle" class="form-input" placeholder="məs: CS201 Aralıq İmtahanı" required>
+          </div>
+          <div class="form-group">
+            <label for="examTypeSelect">İmtahan Növü</label>
+            <select id="examTypeSelect" class="form-select" required>
+              <option value="Midterm">Midterm (Aralıq İmtahanı)</option>
+              <option value="Final">Final (Yekun İmtahanı)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Qiymətləndirmə Rubriki Meyarları (Cəmi 100 bal olmalıdır)</label>
+            <div id="newExamRubricList">
+              <div class="rubric-row" style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem;">
+                <input type="text" class="form-input crit-name" placeholder="Meyar Adı (məs: Məntiq)" value="Məntiqi Həll və Düzgünlük" required style="flex: 2;">
+                <input type="number" class="form-input crit-points" placeholder="Bal" value="40" min="1" max="100" required style="flex: 1;">
+              </div>
+              <div class="rubric-row" style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem;">
+                <input type="text" class="form-input crit-name" placeholder="Meyar Adı" value="Kod və Struktur Keyfiyyəti" required style="flex: 2;">
+                <input type="number" class="form-input crit-points" placeholder="Bal" value="30" min="1" max="100" required style="flex: 1;">
+              </div>
+              <div class="rubric-row" style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem;">
+                <input type="text" class="form-input crit-name" placeholder="Meyar Adı" value="Asimptotik Analiz və Səmərəlilik" required style="flex: 2;">
+                <input type="number" class="form-input crit-points" placeholder="Bal" value="30" min="1" max="100" required style="flex: 1;">
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('newExamModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">İmtahanı Təsdiqlə</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toastContainer"></div>
+
+  <!-- Footer -->
+  <footer>
+    <p><strong>BlindGrade AZ</strong> &copy; 2026. Bütün hüquqlar qorunur. Universitetlər üçün Anonim Rubrik Qiymətləndirmə Portalı.</p>
+  </footer>
+
+  <!-- Scripts -->
+  <script src="/static/app.js"></script>
+</body>
+</html>
