@@ -372,6 +372,63 @@ class TestBlindGradeAPI(unittest.TestCase):
             main.login(bad_req)
         self.assertEqual(cm.exception.status_code, 401)
 
+    def test_authenticated_sheet_viewing_and_privacy_rules(self):
+        # 1. Test token extraction from header vs query parameter
+        teacher = db.get_user_by_email("muellim@univer.edu.az")
+        tutor = db.get_user_by_email("tyutor@univer.edu.az")
+        teacher_token = auth.generate_session_token(teacher["id"], teacher["role"])
+
+        # Bearer header
+        user_from_header = auth.get_current_user_from_header(authorization=f"Bearer {teacher_token}")
+        self.assertEqual(user_from_header["id"], teacher["id"])
+
+        # Query parameter (?token=...)
+        user_from_query = auth.get_current_user_from_header(authorization=None, token=teacher_token)
+        self.assertEqual(user_from_query["id"], teacher["id"])
+
+        # Missing token raises 401
+        with self.assertRaises(main.HTTPException) as ctx:
+            auth.get_current_user_from_header(authorization=None, token=None)
+        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertIn("Giriş tələb olunur", ctx.exception.detail)
+
+        # 2. Teacher views submissions in their queue
+        queue = main.get_teacher_grading_queue(user=teacher)["queue"]
+        self.assertGreaterEqual(len(queue), 1)
+        first_sub = queue[0]
+        sub_id = first_sub["submission_id"]
+        anon_code = first_sub["anonymous_code"]
+        file_name = first_sub["file_name"]
+
+        # Teacher accesses dedicated anonymous sheet endpoint
+        sheet_resp = main.get_teacher_submission_sheet(sub_id, user=teacher)
+        self.assertEqual(sheet_resp.status_code, 200)
+        # Content-Disposition header must mask file name with anonymous code
+        disposition = sheet_resp.headers.get("content-disposition", "")
+        self.assertIn(anon_code, disposition)
+
+        # Teacher accesses /uploads/{file_name} directly
+        upload_resp = main.download_uploaded_file(file_name, user=teacher)
+        self.assertEqual(upload_resp.status_code, 200)
+        self.assertIn(anon_code, upload_resp.headers.get("content-disposition", ""))
+
+        # 3. Another teacher cannot access submissions not assigned to them
+        other_teacher_id = db.create_user("other_teacher@univer.edu.az", "pass123*", "Müəllim Başqa", "teacher")
+        other_teacher = db.get_user_by_id(other_teacher_id)
+
+        with self.assertRaises(main.HTTPException) as ctx_t:
+            main.get_teacher_submission_sheet(sub_id, user=other_teacher)
+        self.assertEqual(ctx_t.exception.status_code, 404)
+
+        with self.assertRaises(main.HTTPException) as ctx_u:
+            main.download_uploaded_file(file_name, user=other_teacher)
+        self.assertEqual(ctx_u.exception.status_code, 403)
+
+        # 4. Tutor accesses sheet
+        tutor_sheet_resp = main.get_tutor_submission_sheet(sub_id, user=tutor)
+        self.assertEqual(tutor_sheet_resp.status_code, 200)
+        self.assertIn(file_name, tutor_sheet_resp.headers.get("content-disposition", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

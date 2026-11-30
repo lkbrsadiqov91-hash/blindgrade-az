@@ -525,6 +525,41 @@ def list_submissions_for_tutor(exam_id: int) -> List[Dict[str, Any]]:
     return result
 
 
+def get_submission_by_id(submission_id: int) -> Optional[Dict[str, Any]]:
+    """Retrieve full submission record by ID."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT s.*, e.course_id, e.title as exam_title, e.exam_type, e.status as exam_status,
+               c.tutor_id, c.teacher_id, c.code as course_code
+        FROM exam_submissions s
+        JOIN exams e ON s.exam_id = e.id
+        JOIN courses c ON e.course_id = c.id
+        WHERE s.id = ?
+    """, (submission_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def get_submission_by_filename(file_name: str) -> Optional[Dict[str, Any]]:
+    """Retrieve submission record by file_name."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT s.*, e.course_id, e.title as exam_title, e.exam_type, e.status as exam_status,
+               c.tutor_id, c.teacher_id, c.code as course_code
+        FROM exam_submissions s
+        JOIN exams e ON s.exam_id = e.id
+        JOIN courses c ON e.course_id = c.id
+        WHERE s.file_name = ?
+        LIMIT 1
+    """, (file_name,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
 def list_submissions_for_teacher(teacher_id: int, exam_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """
     Teacher view: STRICTLY ANONYMOUS.

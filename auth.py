@@ -8,7 +8,7 @@ import json
 import secrets
 import time
 from typing import Optional, Dict, Any
-from fastapi import HTTPException, Header, Depends
+from fastapi import HTTPException, Header, Query, Depends
 
 from config import SECRET_KEY, TOKEN_EXPIRY_HOURS, ROLES
 
@@ -85,23 +85,31 @@ def parse_and_validate_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-def get_current_user_from_header(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
-    """Dependency to retrieve and validate authenticated user from Authorization header."""
-    if not authorization:
+def get_current_user_from_header(
+    authorization: Optional[str] = Header(None),
+    token: Optional[str] = Query(None)
+) -> Dict[str, Any]:
+    """
+    Dependency to retrieve and validate authenticated user.
+    Accepts Bearer token in Authorization header OR token in query param (?token=...).
+    """
+    raw_token = None
+    if authorization:
+        parts = authorization.split()
+        if len(parts) == 2 and parts[0].lower() == "bearer":
+            raw_token = parts[1]
+        elif len(parts) == 1:
+            raw_token = parts[0]
+    elif token:
+        raw_token = token.strip()
+
+    if not raw_token:
         raise HTTPException(
             status_code=401,
             detail="Giriş tələb olunur (Authorization token tapılmadı)."
         )
 
-    parts = authorization.split()
-    if len(parts) != 2 or parts[0].lower() != "bearer":
-        raise HTTPException(
-            status_code=401,
-            detail="Etibarsız Authorization formatı. 'Bearer <token>' formatı gözlənilir."
-        )
-
-    token = parts[1]
-    payload = parse_and_validate_token(token)
+    payload = parse_and_validate_token(raw_token)
     if not payload:
         raise HTTPException(
             status_code=401,

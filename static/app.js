@@ -13,6 +13,11 @@ class BlindGradeApp {
     this.selectedGroupId = null;
     this.currentRubricCriteria = [];
     this.currentSubmissionPreviewUrl = null;
+    this.currentSubmissionId = null;
+    this.currentSubmissionFileName = null;
+    this.currentSubmissionAnonCode = null;
+    this.activeBlobUrl = null;
+    this.inlineBlobUrl = null;
 
     this.init();
   }
@@ -522,7 +527,7 @@ class BlindGradeApp {
             <td><span class="card-badge" style="background:#e0f2fe; color:#0369a1;">${s.group_name || '-'}</span></td>
             <td><span class="card-badge badge-anon">${s.anonymous_code}</span></td>
             <td>
-              <a href="/uploads/${s.file_name}" target="_blank" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem;">
+              <a href="javascript:void(0)" onclick="app.openSheetViewer({ submissionId: ${s.id}, fileName: '${s.file_name}', anonymousCode: '${s.anonymous_code}', role: 'tutor' })" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem; cursor: pointer;">
                 📄 ${s.file_name}
               </a>
             </td>
@@ -887,8 +892,8 @@ class BlindGradeApp {
           <td>${item.course_code} - ${item.course_title}</td>
           <td><span class="card-badge badge-${item.exam_type.toLowerCase()}">${item.exam_type}</span></td>
           <td>
-            <a href="/uploads/${item.file_name}" target="_blank" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem;">
-              📄 ${item.file_name}
+            <a href="javascript:void(0)" onclick="app.openSheetViewer({ submissionId: ${item.submission_id}, fileName: '${item.file_name}', anonymousCode: '${item.anonymous_code}', role: 'teacher' })" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem; cursor: pointer;">
+              📄 ${item.anonymous_code} (${item.file_name.endsWith('.pdf') ? 'PDF' : item.file_name.split('.').pop().toUpperCase()})
             </a>
           </td>
           <td>
@@ -926,6 +931,21 @@ class BlindGradeApp {
       document.getElementById("gradeModalFileName").textContent = sub.file_name;
       document.getElementById("gradeModalPreview").textContent = sub.content_preview || "Tələbə həlli";
       this.currentSubmissionPreviewUrl = `/uploads/${sub.file_name}`;
+      this.currentSubmissionId = sub.submission_id;
+      this.currentSubmissionFileName = sub.file_name;
+      this.currentSubmissionAnonCode = sub.anonymous_code;
+
+      const inlineViewer = document.getElementById("gradeModalInlineViewer");
+      const btnToggle = document.getElementById("btnToggleInlineSheet");
+      if (inlineViewer) {
+        inlineViewer.style.display = "none";
+        inlineViewer.innerHTML = "";
+      }
+      if (btnToggle) btnToggle.textContent = "👁️ Vərəqə Baxış";
+      if (this.inlineBlobUrl) {
+        URL.revokeObjectURL(this.inlineBlobUrl);
+        this.inlineBlobUrl = null;
+      }
 
       this.currentRubricCriteria = sub.rubric || [];
       const container = document.getElementById("rubricCriteriaContainer");
@@ -990,9 +1010,193 @@ class BlindGradeApp {
   }
 
   viewCurrentExamSheet() {
-    if (this.currentSubmissionPreviewUrl) {
-      window.open(this.currentSubmissionPreviewUrl, "_blank");
+    if (!this.currentSubmissionId && !this.currentSubmissionFileName) return;
+    this.openSheetViewer({
+      submissionId: this.currentSubmissionId,
+      fileName: this.currentSubmissionFileName,
+      anonymousCode: this.currentSubmissionAnonCode,
+      role: "teacher"
+    });
+  }
+
+  async toggleInModalSheetPreview() {
+    const container = document.getElementById("gradeModalInlineViewer");
+    const btn = document.getElementById("btnToggleInlineSheet");
+    if (!container || !btn) return;
+
+    if (container.style.display !== "none") {
+      container.style.display = "none";
+      btn.textContent = "👁️ Vərəqə Baxış";
+      if (this.inlineBlobUrl) {
+        URL.revokeObjectURL(this.inlineBlobUrl);
+        this.inlineBlobUrl = null;
+      }
+      container.innerHTML = "";
+      return;
     }
+
+    container.style.display = "block";
+    btn.textContent = "🙈 Vərəqi Gizlət";
+    container.innerHTML = `
+      <div style="text-align: center; padding: 1.5rem; color: var(--slate-500); font-size: 0.85rem;">
+        Vərəq yüklənir...
+      </div>
+    `;
+
+    try {
+      if (this.inlineBlobUrl) {
+        URL.revokeObjectURL(this.inlineBlobUrl);
+        this.inlineBlobUrl = null;
+      }
+
+      let fetchUrl = `/api/teacher/submissions/${this.currentSubmissionId}/sheet`;
+      const res = await this.fetchWithAuth(fetchUrl);
+      if (!res.ok) {
+        let msg = `Xəta kodu: ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson.detail) msg = errJson.detail;
+        } catch {}
+        throw new Error(msg);
+      }
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      this.inlineBlobUrl = blobUrl;
+
+      if (contentType.includes("pdf")) {
+        container.innerHTML = `
+          <iframe src="${blobUrl}#toolbar=0" style="width: 100%; height: 420px; border: 1px solid var(--slate-200); border-radius: var(--radius-sm); background: white;"></iframe>
+        `;
+      } else if (contentType.includes("image")) {
+        container.innerHTML = `
+          <div style="max-height: 420px; overflow: auto; text-align: center; background: var(--slate-100); padding: 0.5rem; border-radius: var(--radius-sm);">
+            <img src="${blobUrl}" alt="İmtahan Vərəqi" style="max-width: 100%; height: auto; border-radius: var(--radius-sm);">
+          </div>
+        `;
+      } else {
+        const text = await blob.text();
+        container.innerHTML = `
+          <pre style="max-height: 380px; overflow-y: auto; background: var(--slate-100); padding: 0.75rem; border-radius: var(--radius-sm); font-size: 0.82rem; white-space: pre-wrap; font-family: monospace;">${this.escapeHtml(text)}</pre>
+        `;
+      }
+    } catch (e) {
+      container.innerHTML = `
+        <div style="color: var(--danger); font-size: 0.82rem; padding: 0.5rem;">
+          Vərəqi açmaq mümkün olmadı: ${this.escapeHtml(e.message)}
+        </div>
+      `;
+    }
+  }
+
+  async openSheetViewer({ submissionId, fileName, anonymousCode, role = "teacher" }) {
+    this.closeModal("sheetViewerModal");
+    const modal = document.getElementById("sheetViewerModal");
+    const titleEl = document.getElementById("sheetViewerTitle");
+    const subTitleEl = document.getElementById("sheetViewerSubTitle");
+    const bodyEl = document.getElementById("sheetViewerBody");
+    const fileInfoEl = document.getElementById("sheetViewerFileInfo");
+    const downloadBtn = document.getElementById("sheetViewerDownloadBtn");
+
+    const displayTitle = anonymousCode ? `Anonim İmtahan Vərəqi: ${anonymousCode}` : (fileName || "İmtahan Vərəqi");
+    titleEl.textContent = displayTitle;
+    subTitleEl.textContent = role === "teacher"
+      ? "Müəllim üçün tam anonimləşdirilmiş yoxlama baxışı"
+      : "Tyutor baxışı (tələbə vərəqi)";
+    fileInfoEl.textContent = `Fayl: ${fileName || anonymousCode}`;
+
+    if (downloadBtn) {
+      downloadBtn.style.display = "none";
+      downloadBtn.removeAttribute("href");
+    }
+
+    bodyEl.innerHTML = `
+      <div style="text-align: center; padding: 3rem; color: var(--slate-500);">
+        <div style="margin: 0 auto 1rem; width: 36px; height: 36px; border: 3px solid var(--slate-200); border-top-color: var(--primary); border-radius: 50%; animation: spin 1s linear infinite;"></div>
+        <p>İmtahan vərəqi təhlükəsiz şəkildə yüklənir...</p>
+      </div>
+    `;
+
+    modal.classList.add("active");
+
+    try {
+      if (this.activeBlobUrl) {
+        URL.revokeObjectURL(this.activeBlobUrl);
+        this.activeBlobUrl = null;
+      }
+
+      let fetchUrl = "";
+      if (submissionId && role === "teacher") {
+        fetchUrl = `/api/teacher/submissions/${submissionId}/sheet`;
+      } else if (submissionId && role === "tutor") {
+        fetchUrl = `/api/tutor/submissions/${submissionId}/sheet`;
+      } else if (fileName) {
+        fetchUrl = `/uploads/${encodeURIComponent(fileName)}`;
+      } else {
+        throw new Error("Vərəq ünvanı təyin edilməyib.");
+      }
+
+      const res = await this.fetchWithAuth(fetchUrl);
+      if (!res.ok) {
+        let msg = `Xəta kodu: ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson.detail) msg = errJson.detail;
+        } catch {}
+        throw new Error(msg);
+      }
+
+      const contentType = (res.headers.get("content-type") || "").toLowerCase();
+      const blob = await res.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      this.activeBlobUrl = blobUrl;
+
+      if (downloadBtn) {
+        downloadBtn.href = blobUrl;
+        downloadBtn.download = (anonymousCode ? `${anonymousCode}` : fileName) || "exam_sheet";
+        downloadBtn.style.display = "inline-flex";
+      }
+
+      if (contentType.includes("pdf")) {
+        bodyEl.innerHTML = `
+          <iframe src="${blobUrl}#toolbar=1" style="width: 100%; height: 75vh; border: 1px solid var(--slate-200); border-radius: var(--radius-sm); background: white;"></iframe>
+        `;
+      } else if (contentType.includes("image")) {
+        bodyEl.innerHTML = `
+          <div style="max-height: 75vh; overflow: auto; width: 100%; text-align: center; padding: 1rem; background: var(--slate-100); border-radius: var(--radius-sm);">
+            <img src="${blobUrl}" alt="İmtahan Vərəqi" style="max-width: 100%; height: auto; border-radius: var(--radius-sm); box-shadow: var(--shadow-md);">
+          </div>
+        `;
+      } else {
+        const text = await blob.text();
+        bodyEl.innerHTML = `
+          <div style="width: 100%; max-height: 75vh; overflow-y: auto; background: var(--slate-50); border: 1px solid var(--slate-200); border-radius: var(--radius-sm); padding: 1.25rem;">
+            <pre style="margin: 0; font-family: monospace; font-size: 0.9rem; white-space: pre-wrap; word-break: break-word; color: var(--slate-800);">${this.escapeHtml(text)}</pre>
+          </div>
+        `;
+      }
+    } catch (e) {
+      bodyEl.innerHTML = `
+        <div style="text-align: center; padding: 3rem; color: var(--danger);">
+          <p style="font-weight: 700; margin-bottom: 0.5rem;">İmtahan vərəqini yükləmək mümkün olmadı.</p>
+          <p style="font-size: 0.85rem; color: var(--slate-600);">${this.escapeHtml(e.message || 'Xəta baş verdi.')}</p>
+        </div>
+      `;
+    }
+  }
+
+  closeSheetViewer() {
+    this.closeModal("sheetViewerModal");
+  }
+
+  escapeHtml(str) {
+    if (!str) return "";
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
   }
 
   async handleSaveGrade(event) {
@@ -1324,7 +1528,25 @@ class BlindGradeApp {
   }
 
   closeModal(modalId) {
-    document.getElementById(modalId).classList.remove("active");
+    const el = document.getElementById(modalId);
+    if (el) el.classList.remove("active");
+    if (modalId === "gradeSheetModal" && this.inlineBlobUrl) {
+      URL.revokeObjectURL(this.inlineBlobUrl);
+      this.inlineBlobUrl = null;
+      const inlineViewer = document.getElementById("gradeModalInlineViewer");
+      if (inlineViewer) {
+        inlineViewer.style.display = "none";
+        inlineViewer.innerHTML = "";
+      }
+      const btnToggle = document.getElementById("btnToggleInlineSheet");
+      if (btnToggle) btnToggle.textContent = "👁️ Vərəqə Baxış";
+    }
+    if (modalId === "sheetViewerModal" && this.activeBlobUrl) {
+      URL.revokeObjectURL(this.activeBlobUrl);
+      this.activeBlobUrl = null;
+      const bodyEl = document.getElementById("sheetViewerBody");
+      if (bodyEl) bodyEl.innerHTML = "";
+    }
   }
 
   // ---------------- TOAST NOTIFICATION HELPER ----------------

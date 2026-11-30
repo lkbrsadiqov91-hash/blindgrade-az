@@ -661,14 +661,174 @@ def mark_all_read(user: Dict[str, Any] = Depends(get_current_user_from_header)):
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+def detect_media_type(file_path: Path, file_name: str) -> str:
+    """Helper to detect appropriate media type for PDFs, images, and text."""
+    lower = file_name.lower()
+    if lower.endswith(".pdf"):
+        try:
+            with open(file_path, "rb") as f:
+                header = f.read(5)
+            return "application/pdf" if header.startswith(b"%PDF") else "text/plain; charset=utf-8"
+        except Exception:
+            return "application/pdf"
+    elif lower.endswith(".png"):
+        return "image/png"
+    elif lower.endswith((".jpg", ".jpeg")):
+        return "image/jpeg"
+    elif lower.endswith((".txt", ".md")):
+        return "text/plain; charset=utf-8"
+    return "application/octet-stream"
+
+
 @app.get("/uploads/{file_name}")
-def download_uploaded_file(file_name: str, user: Dict[str, Any] = Depends(get_current_user_from_header)):
+def download_uploaded_file(
+    file_name: str,
+    user: Dict[str, Any] = Depends(get_current_user_from_header)
+):
+    """
+    Authenticated inline preview / download of exam sheets.
+    Accepts Bearer token in Authorization header OR in ?token= query parameter.
+    Serves with inline Content-Disposition and protects blind-grading anonymity.
+    """
+    safe_name = Path(file_name).name
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Etibarsız fayl adı.")
+
+    file_path = UPLOAD_DIR / safe_name
+    if not file_path.exists():
+        file_path = UPLOAD_DIR / "samples" / safe_name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="İmtahan vərəqi tapılmadı.")
+
+    sub = db.get_submission_by_filename(safe_name)
+    user_role = user.get("role")
+    client_filename = safe_name
+
+    if sub:
+        if user_role == ROLES["TEACHER"]:
+            if sub.get("teacher_id") != user["id"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="İcazə verilmədi. Bu imtahan vərəqi sizə təyin edilməyib."
+                )
+            ext = file_path.suffix.lower()
+            client_filename = f"{sub['anonymous_code']}{ext if ext else '.pdf'}"
+        elif user_role == ROLES["STUDENT"]:
+            if sub.get("student_id") != user["id"]:
+                raise HTTPException(
+                    status_code=403,
+                    detail="İcazə verilmədi. Digər tələbənin vərəqinə baxa bilməzsiniz."
+                )
+
+    media_type = detect_media_type(file_path, safe_name)
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{client_filename}"'}
+    )
+
+
+@app.get("/api/teacher/submissions/{submission_id}/sheet", tags=["Teacher Workflow"])
+def get_teacher_submission_sheet(
+    submission_id: int,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TEACHER"]))
+):
+    """
+    Teacher views exam sheet strictly anonymously.
+    Enforces that this submission is assigned to this teacher.
+    Serves with anonymous filename (e.g. ANON-XXXX.pdf) to protect student identity.
+    """
+    sub = db.get_single_anonymous_submission_for_teacher(user["id"], submission_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="Anonim vərəq tapılmadı və ya sizə aid deyil.")
+
+    file_name = Path(sub["file_name"]).name
     file_path = UPLOAD_DIR / file_name
     if not file_path.exists():
         file_path = UPLOAD_DIR / "samples" / file_name
+    if not file_path.exists() and sub.get("file_path"):
+        cand = Path(sub["file_path"])
+        if cand.exists():
+            file_path = cand
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="İmtahan vərəqi faylı tapılmadı.")
+
+    ext = file_path.suffix.lower()
+    anon_filename = f"{sub['anonymous_code']}{ext if ext else '.pdf'}"
+    media_type = detect_media_type(file_path, anon_filename)
+
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{anon_filename}"'}
+    )
+
+
+@app.get("/api/tutor/submissions/{submission_id}/sheet", tags=["Tutor Workflow"])
+def get_tutor_submission_sheet(
+    submission_id: int,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
+):
+    """
+    Tutor views student exam sheet.
+    Enforces that this submission belongs to an exam/course managed by this tutor.
+    """
+    sub = db.get_submission_by_id(submission_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="İmtahan vərəqi tapılmadı.")
+    if sub.get("tutor_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="İcazə verilmədi. Bu imtahan vərəqi sizin fənninizə aid deyil.")
+
+    file_name = Path(sub["file_name"]).name
+    file_path = UPLOAD_DIR / file_name
+    if not file_path.exists():
+        file_path = UPLOAD_DIR / "samples" / file_name
+    if not file_path.exists() and sub.get("file_path"):
+        cand = Path(sub["file_path"])
+        if cand.exists():
+            file_path = cand
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="İmtahan vərəqi faylı tapılmadı.")
+
+    media_type = detect_media_type(file_path, file_name)
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{file_name}"'}
+    )
+
+
+@app.get("/api/files/preview/{file_name}", tags=["Files"])
+def get_file_preview_data(
+    file_name: str,
+    user: Dict[str, Any] = Depends(get_current_user_from_header)
+):
+    """Returns metadata and text preview (if applicable) for the in-app sheet viewer."""
+    safe_name = Path(file_name).name
+    file_path = UPLOAD_DIR / safe_name
+    if not file_path.exists():
+        file_path = UPLOAD_DIR / "samples" / safe_name
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Fayl tapılmadı.")
-    return FileResponse(file_path, filename=file_name)
+
+    is_text = False
+    text_content = ""
+    try:
+        with open(file_path, "rb") as f:
+            raw = f.read(8192)
+        if not raw.startswith(b"%PDF") and not safe_name.lower().endswith((".png", ".jpg", ".jpeg")):
+            is_text = True
+            text_content = raw.decode("utf-8", errors="replace")
+    except Exception:
+        pass
+
+    return {
+        "file_name": safe_name,
+        "is_text": is_text,
+        "text_content": text_content,
+        "size_bytes": os.path.getsize(file_path),
+        "url": f"/uploads/{safe_name}"
+    }
 
 
 @app.get("/")
