@@ -908,3 +908,223 @@ footer {
   background: white;
   margin-top: auto;
 }
+
+/* ==========================================================================
+   Qarabağ Universiteti Branding, Multi-Page Builder, & Blackboard Sections
+   ========================================================================== */
+.brand-logo-img {
+  height: 48px;
+  width: auto;
+  max-width: 320px;
+  object-fit: contain;
+  background: white;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+/* Multi-Page Builder */
+.builder-toggle-group {
+  display: flex;
+  background: var(--slate-100);
+  border-radius: var(--radius-md);
+  padding: 4px;
+  margin-bottom: 1rem;
+  border: 1px solid var(--slate-200);
+}
+
+.builder-toggle-btn {
+  flex: 1;
+  padding: 0.55rem 0.8rem;
+  border: none;
+  background: transparent;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--slate-600);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.builder-toggle-btn.active {
+  background: white;
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.page-builder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 0.5rem;
+  background: var(--slate-50);
+  border: 1px solid var(--slate-200);
+  border-radius: var(--radius-md);
+  margin-top: 0.5rem;
+}
+
+.page-builder-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: white;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--slate-200);
+  box-shadow: var(--shadow-sm);
+}
+
+.page-thumb-preview {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--slate-300);
+}
+
+.page-order-btns {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.btn-order {
+  background: var(--slate-100);
+  border: 1px solid var(--slate-300);
+  border-radius: 4px;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+.btn-order:hover {
+  background: var(--slate-200);
+}
+
+.page-count-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+  padding: 0.3rem 0.65rem;
+  border-radius: 9999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+/* Blackboard Subject Section Styles */
+.blackboard-tabs {
+  display: flex;
+  gap: 0.4rem;
+  border-bottom: 2px solid var(--slate-200);
+  margin: 1.25rem 0 1rem 0;
+  overflow-x: auto;
+}
+
+.blackboard-tab-btn {
+  padding: 0.6rem 1rem;
+  border: none;
+  background: transparent;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--slate-600);
+  cursor: pointer;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.blackboard-tab-btn.active {
+  color: var(--primary);
+  border-bottom-color: var(--primary);
+}
+
+.material-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: white;
+  border: 1px solid var(--slate-200);
+  border-radius: var(--radius-md);
+  padding: 0.85rem 1.15rem;
+  margin-bottom: 0.65rem;
+  transition: all 0.2s ease;
+}
+
+.material-card:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-sm);
+}
+
+.material-type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  text-transform: uppercase;
+}
+
+.type-pdf { background: #fee2e2; color: #b91c1c; }
+.type-image { background: #e0e7ff; color: #4338ca; }
+.type-word { background: #dbeafe; color: #1d4ed8; }
+.type-powerpoint { background: #ffedd5; color: #c2410c; }
+.type-video { background: #fce7f3; color: #be185d; }
+.type-link { background: #f3e8ff; color: #7e22ce; }
+
+/* Attendance Progress Bar & Alerts */
+.attendance-box {
+  background: white;
+  border: 1px solid var(--slate-200);
+  border-radius: var(--radius-md);
+  padding: 1.25rem;
+  margin-top: 0.75rem;
+}
+
+.progress-track {
+  width: 100%;
+  height: 12px;
+  background: var(--slate-200);
+  border-radius: 9999px;
+  overflow: hidden;
+  margin: 0.65rem 0;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 0.4s ease;
+}
+
+.progress-fill.normal { background: var(--success); }
+.progress-fill.warning { background: var(--warning); }
+.progress-fill.critical { background: var(--danger); }
+
+.attendance-alert {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.84rem;
+  margin-top: 0.75rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.attendance-alert.alert-warning {
+  background: var(--warning-bg);
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.attendance-alert.alert-critical {
+  background: var(--danger-bg);
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}

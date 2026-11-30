@@ -434,5 +434,280 @@ class TestBlindGradeAPI(unittest.TestCase):
         self.assertIn(file_name, tutor_sheet_resp.headers.get("content-disposition", ""))
 
 
+class TestBlindGradeMultiPagePdfBuilder(unittest.TestCase):
+    """Tests for multi-page image-to-PDF exam sheet builder with varying page counts and fallbacks."""
+
+    def test_multipage_pdf_builder_pillow_6_and_9_pages(self):
+        import pdf_builder
+        import io
+        from PIL import Image
+
+        # 6 pages test
+        imgs_6 = []
+        for i in range(6):
+            im = Image.new("RGB", (300, 400), (250 - i * 15, 240, 220 + i * 5))
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG")
+            imgs_6.append(buf.getvalue())
+
+        out_6 = config.DATA_DIR / "test_out_6pages.pdf"
+        cnt_6 = pdf_builder.build_pdf_from_images(imgs_6, out_6)
+        self.assertEqual(cnt_6, 6)
+        self.assertTrue(out_6.exists())
+        self.assertGreater(out_6.stat().st_size, 1000)
+
+        # 9 pages test (with extra sheets)
+        imgs_9 = []
+        for i in range(9):
+            im = Image.new("RGB", (300, 400), (200, 200 + i * 5, 255 - i * 10))
+            buf = io.BytesIO()
+            im.save(buf, format="PNG")
+            imgs_9.append(buf.getvalue())
+
+        out_9 = config.DATA_DIR / "test_out_9pages.pdf"
+        cnt_9 = pdf_builder.build_pdf_from_images(imgs_9, out_9)
+        self.assertEqual(cnt_9, 9)
+        self.assertTrue(out_9.exists())
+        self.assertGreater(out_9.stat().st_size, 1000)
+
+        # Clean up
+        if out_6.exists():
+            os.remove(out_6)
+        if out_9.exists():
+            os.remove(out_9)
+
+    def test_multipage_pdf_builder_pure_python_fallback(self):
+        import pdf_builder
+        import io
+        from PIL import Image
+
+        imgs_6 = []
+        for i in range(6):
+            im = Image.new("RGB", (250, 350), (240, 240, 240))
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG")
+            imgs_6.append(buf.getvalue())
+
+        out_fb = config.DATA_DIR / "test_out_fallback.pdf"
+
+        # Force pure Python fallback
+        orig_pillow = pdf_builder.HAS_PILLOW
+        try:
+            pdf_builder.HAS_PILLOW = False
+            cnt = pdf_builder.build_pdf_from_images(imgs_6, out_fb)
+            self.assertEqual(cnt, 6)
+            self.assertTrue(out_fb.exists())
+            with open(out_fb, "rb") as f:
+                header = f.read(5)
+            self.assertEqual(header, b"%PDF-")
+        finally:
+            pdf_builder.HAS_PILLOW = orig_pillow
+            if out_fb.exists():
+                os.remove(out_fb)
+
+    def test_upload_multipage_submission_workflow(self):
+        import asyncio
+        from starlette.datastructures import UploadFile as StarletteUploadFile
+        import io
+        from PIL import Image
+
+        tutor = db.get_user_by_email("tyutor@univer.edu.az")
+        student = db.get_user_by_email("aytac.h@univer.edu.az")
+        exams = db.list_exams()
+        self.assertGreater(len(exams), 0)
+        exam_id = exams[0]["id"]
+
+        # Prepare 6 simulated page images
+        upload_files = []
+        for i in range(6):
+            im = Image.new("RGB", (200, 300), (230, 240, 250))
+            b = io.BytesIO()
+            im.save(b, format="JPEG")
+            b.seek(0)
+            uf = StarletteUploadFile(filename=f"page_{i+1}.jpg", file=b)
+            upload_files.append(uf)
+
+        # Call synchronous endpoint
+        try:
+            res = main.upload_multipage_submission_alias(
+                exam_id=exam_id,
+                student_id=student["id"],
+                preview_notes="6 səhifəlik imtahan vərəqi həlli",
+                page_count=6,
+                files=upload_files,
+                user=tutor
+            )
+            self.assertTrue(res["success"])
+            self.assertEqual(res["page_count"], 6)
+            self.assertTrue(res["submission"]["anonymous_code"].startswith("ANON-"))
+        except main.HTTPException as ex:
+            self.assertIn("artıq bu imtahan üzrə vərəq təqdim edib", ex.detail)
+
+
+class TestBlackboardSubjectSectionsAndAttendance(unittest.TestCase):
+    """Tests for Blackboard sections: Sillabus, Dərslər, Tapşırıqlar, and Qayıb Limiti."""
+
+    def test_blackboard_sections_retrieval_and_material_types(self):
+        tutor = db.get_user_by_email("tyutor@univer.edu.az")
+        student = db.get_user_by_email("ku312313@univer.edu.az")
+        courses = db.list_courses(user_id=tutor["id"], role="tutor")
+        self.assertGreater(len(courses), 0)
+        course_id = courses[0]["id"]
+
+        # Add materials of various types: PDF, image, Word, PPT, video, link
+        m_pdf = db.create_course_material(
+            course_id=course_id,
+            section="syllabus",
+            title="Sillabus PDF",
+            description="PDF formatlı sillabus",
+            material_type="pdf",
+            file_name="test_syl.pdf"
+        )
+        self.assertIsInstance(m_pdf, int)
+
+        m_word = db.create_course_material(
+            course_id=course_id,
+            section="assignments",
+            title="Laboratoriya Tapşırığı Word",
+            description="Word sənədi",
+            material_type="word",
+            file_name="lab.docx"
+        )
+        self.assertIsInstance(m_word, int)
+
+        m_ppt = db.create_course_material(
+            course_id=course_id,
+            section="lessons",
+            title="Mühazirə Slaydları PPTX",
+            description="PowerPoint formatlı təqdimat",
+            material_type="powerpoint",
+            file_name="lecture.pptx"
+        )
+        self.assertIsInstance(m_ppt, int)
+
+        m_video = db.create_course_material(
+            course_id=course_id,
+            section="lessons",
+            title="Video Mühazirə",
+            description="Qraf dərsi videosu",
+            material_type="video",
+            link_url="https://youtube.com/watch?v=test"
+        )
+        self.assertIsInstance(m_video, int)
+
+        # Retrieve via API
+        sections = main.get_course_sections(course_id, user=student)
+        self.assertIn("course", sections)
+        self.assertIn("syllabus", sections)
+        self.assertIn("lessons", sections)
+        self.assertIn("assignments", sections)
+        self.assertIn("attendance", sections)
+
+        syllabus_titles = [m["title"] for m in sections["syllabus"]]
+        self.assertIn("Sillabus PDF", syllabus_titles)
+
+        lessons_titles = [m["title"] for m in sections["lessons"]]
+        self.assertIn("Mühazirə Slaydları PPTX", lessons_titles)
+        self.assertIn("Video Mühazirə", lessons_titles)
+
+        assignments_titles = [m["title"] for m in sections["assignments"]]
+        self.assertIn("Laboratoriya Tapşırığı Word", assignments_titles)
+
+        # Delete material
+        del_res = main.delete_course_material(m_pdf, user=tutor)
+        self.assertTrue(del_res["success"])
+        self.assertIsNone(db.get_course_material_by_id(m_pdf))
+
+    def test_absence_limit_notifications_az(self):
+        """Verify automatic notifications when student approaches (>=75%) or exceeds (>=100%) absence limit."""
+        tutor = db.get_user_by_email("tyutor@univer.edu.az")
+        student = db.get_user_by_email("telebe.yeni@univer.edu.az")
+        courses = db.list_courses(user_id=tutor["id"], role="tutor")
+        course_id = courses[0]["id"]
+
+        # Case 1: Normal attendance (4 hours absent out of 15 limit = 26.7%)
+        res_norm = db.record_or_update_attendance(
+            course_id=course_id,
+            student_id=student["id"],
+            absent_hours=4,
+            total_hours=60,
+            absence_limit_hours=15
+        )
+        self.assertEqual(res_norm["status_az"], "Normal")
+        self.assertFalse(res_norm["is_warning"])
+        self.assertFalse(res_norm["is_exceeded"])
+
+        # Case 2: Approaching absence limit (12 hours out of 15 limit = 80%)
+        res_warn = db.record_or_update_attendance(
+            course_id=course_id,
+            student_id=student["id"],
+            absent_hours=12,
+            total_hours=60,
+            absence_limit_hours=15
+        )
+        self.assertEqual(res_warn["status_az"], "Limitə Yaxınlaşır")
+        self.assertTrue(res_warn["is_warning"])
+        self.assertFalse(res_warn["is_exceeded"])
+
+        # Check notification in Azerbaijani
+        notifs = db.get_user_notifications(student["id"])
+        warning_notifs = [n for n in notifs if "Qayıb Limitinə Yaxınlaşma" in n["title"]]
+        self.assertGreater(len(warning_notifs), 0)
+        self.assertIn("qayıb limitinə yaxınlaşırsınız", warning_notifs[0]["message"])
+
+        # Case 3: Exceeding absence limit (16 hours out of 15 limit = 106.7%)
+        res_crit = db.record_or_update_attendance(
+            course_id=course_id,
+            student_id=student["id"],
+            absent_hours=16,
+            total_hours=60,
+            absence_limit_hours=15
+        )
+        self.assertEqual(res_crit["status_az"], "Qayıb Limiti Aşıldı")
+        self.assertTrue(res_crit["is_exceeded"])
+
+        # Check critical notification in Azerbaijani
+        notifs_after = db.get_user_notifications(student["id"])
+        crit_notifs = [n for n in notifs_after if "Qayıb Limiti Aşıldı" in n["title"]]
+        self.assertGreater(len(crit_notifs), 0)
+        self.assertIn("qayıb limitini", crit_notifs[0]["message"])
+        self.assertIn("aşdınız", crit_notifs[0]["message"])
+
+        # Case 4: No duplicate spam notification for the same exceeded state
+        initial_crit_count = len(crit_notifs)
+        db.record_or_update_attendance(course_id, student["id"], absent_hours=17, total_hours=60, absence_limit_hours=15)
+        notifs_spam_check = db.get_user_notifications(student["id"])
+        crit_notifs_after_update = [n for n in notifs_spam_check if "Qayıb Limiti Aşıldı" in n["title"]]
+        self.assertEqual(len(crit_notifs_after_update), initial_crit_count)
+
+
+class TestKarabakhUniversityBrandingAndPwa(unittest.TestCase):
+    """Verify Karabakh University logo, emblem, and manifest."""
+
+    def test_karabakh_uni_logo_and_manifest(self):
+        # 1. Logo SVG exists and contains Qarabağ Universiteti
+        logo_svg = config.STATIC_DIR / "karabakh_uni_logo.svg"
+        self.assertTrue(logo_svg.exists())
+        content = logo_svg.read_text(encoding="utf-8")
+        self.assertIn("QARABAĞ UNİVERSİTETİ", content)
+
+        # 2. Manifest JSON contains university name and Azerbaijani description
+        manifest_path = config.STATIC_DIR / "manifest.json"
+        self.assertTrue(manifest_path.exists())
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            manifest = json.load(f)
+        self.assertIn("Qarabağ Universiteti", manifest["name"])
+        self.assertIn("Qarabağ Uni", manifest["short_name"])
+        self.assertIn("Qarabağ Universiteti", manifest["description"])
+
+        # 3. PWA Icons exist and have valid dimensions
+        icon_192 = config.STATIC_DIR / "icons" / "icon-192.png"
+        icon_512 = config.STATIC_DIR / "icons" / "icon-512.png"
+        self.assertTrue(icon_192.exists())
+        self.assertTrue(icon_512.exists())
+        self.assertGreater(icon_192.stat().st_size, 500)
+        self.assertGreater(icon_512.stat().st_size, 500)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -112,6 +112,31 @@ def init_db():
         is_read INTEGER NOT NULL DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+
+    CREATE TABLE IF NOT EXISTS course_materials (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        section TEXT NOT NULL CHECK(section IN ('syllabus', 'lessons', 'assignments')),
+        title TEXT NOT NULL,
+        description TEXT,
+        material_type TEXT NOT NULL CHECK(material_type IN ('pdf', 'image', 'word', 'powerpoint', 'video', 'link')),
+        file_name TEXT,
+        file_path TEXT,
+        link_url TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS course_attendance (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        course_id INTEGER NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+        student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        total_hours INTEGER NOT NULL DEFAULT 60,
+        absence_limit_hours INTEGER NOT NULL DEFAULT 15,
+        absent_hours INTEGER NOT NULL DEFAULT 0,
+        notes TEXT,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(course_id, student_id)
+    );
     """)
 
     # Migrations for existing databases
@@ -128,6 +153,11 @@ def init_db():
     course_cols = {row["name"] for row in cursor.fetchall()}
     if "group_id" not in course_cols:
         cursor.execute("ALTER TABLE courses ADD COLUMN group_id INTEGER REFERENCES student_groups(id)")
+
+    cursor.execute("PRAGMA table_info(exam_submissions)")
+    sub_cols = {row["name"] for row in cursor.fetchall()}
+    if "page_count" not in sub_cols:
+        cursor.execute("ALTER TABLE exam_submissions ADD COLUMN page_count INTEGER DEFAULT 1")
 
     conn.commit()
     conn.close()
@@ -464,9 +494,10 @@ def create_submission(
     file_name: str,
     file_path: str,
     file_type: str = "pdf",
-    content_preview: str = ""
+    content_preview: str = "",
+    page_count: int = 1
 ) -> Dict[str, Any]:
-    """Create exam submission with generated anonymous code."""
+    """Create exam submission with generated anonymous code and page count."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -475,9 +506,9 @@ def create_submission(
     anon_code = generate_anonymous_code(existing_codes)
 
     cursor.execute("""
-        INSERT INTO exam_submissions (exam_id, student_id, anonymous_code, file_name, file_path, file_type, content_preview)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-    """, (exam_id, student_id, anon_code, file_name, file_path, file_type, content_preview))
+        INSERT INTO exam_submissions (exam_id, student_id, anonymous_code, file_name, file_path, file_type, content_preview, page_count)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (exam_id, student_id, anon_code, file_name, file_path, file_type, content_preview, page_count))
 
     sub_id = cursor.lastrowid
     conn.commit()
@@ -489,7 +520,8 @@ def create_submission(
         "student_id": student_id,
         "anonymous_code": anon_code,
         "file_name": file_name,
-        "file_path": file_path
+        "file_path": file_path,
+        "page_count": page_count
     }
 
 
@@ -569,7 +601,7 @@ def list_submissions_for_teacher(teacher_id: int, exam_id: Optional[int] = None)
     cursor = conn.cursor()
 
     query = """
-        SELECT s.id as submission_id, s.exam_id, s.anonymous_code,
+        SELECT s.id as submission_id, s.exam_id, s.anonymous_code, s.page_count,
                s.file_name, s.file_path, s.file_type, s.content_preview, s.submission_date,
                e.title as exam_title, e.exam_type, e.max_score, e.rubric_json, e.status as exam_status,
                c.code as course_code, c.title as course_title,
@@ -816,7 +848,7 @@ def get_student_grades_and_courses(student_id: int) -> Dict[str, Any]:
 
         cursor.execute("""
             SELECT e.id as exam_id, e.title as exam_title, e.exam_type, e.max_score, e.status as exam_status,
-                   s.id as submission_id, s.file_name, s.submission_date,
+                   s.id as submission_id, s.file_name, s.page_count, s.submission_date,
                    ev.total_score, ev.feedback, ev.criteria_scores_json, ev.graded_at
             FROM exams e
             LEFT JOIN exam_submissions s ON (s.exam_id = e.id AND s.student_id = ?)
@@ -850,6 +882,7 @@ def get_student_grades_and_courses(student_id: int) -> Dict[str, Any]:
                 "has_submission": has_submission,
                 "is_revealed": is_revealed,
                 "file_name": er["file_name"] if has_submission else None,
+                "page_count": er["page_count"] if has_submission else 1,
                 "submission_date": er["submission_date"] if has_submission else None,
                 "total_score": er["total_score"] if is_revealed else None,
                 "feedback": er["feedback"] if is_revealed else None,
@@ -865,6 +898,22 @@ def get_student_grades_and_courses(student_id: int) -> Dict[str, Any]:
                 course_obj["midterm"] = exam_data
             elif etype == "Final":
                 course_obj["final"] = exam_data
+
+        # Attach Blackboard sections
+        course_obj["syllabus"] = list_course_materials(cid, section="syllabus")
+        course_obj["lessons"] = list_course_materials(cid, section="lessons")
+        course_obj["assignments"] = list_course_materials(cid, section="assignments")
+        att = get_student_course_attendance(student_id, cid)
+        course_obj["attendance"] = att if att else {
+            "total_hours": 60,
+            "absence_limit_hours": 15,
+            "absent_hours": 0,
+            "percentage": 0.0,
+            "status_az": "Normal Davamiyyət",
+            "is_warning": False,
+            "is_exceeded": False,
+            "notes": "Qayıb qeydə alınmayıb."
+        }
 
         courses_list.append(course_obj)
 
@@ -930,6 +979,224 @@ def mark_all_notifications_read(user_id: int):
     cursor.execute("UPDATE notifications SET is_read = 1 WHERE user_id = ?", (user_id,))
     conn.commit()
     conn.close()
+
+
+# ---------------- BLACKBOARD COURSE MATERIALS & ATTENDANCE ----------------
+
+def create_course_material(
+    course_id: int,
+    section: str,
+    title: str,
+    description: str = "",
+    material_type: str = "pdf",
+    file_name: Optional[str] = None,
+    file_path: Optional[str] = None,
+    link_url: Optional[str] = None
+) -> int:
+    """Add course material (Sillabus, Dərslər, Tapşırıqlar) with type (pdf, image, word, powerpoint, video, link)."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        INSERT INTO course_materials (course_id, section, title, description, material_type, file_name, file_path, link_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (course_id, section, title, description or "", material_type, file_name, file_path, link_url))
+    mat_id = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return mat_id
+
+
+def list_course_materials(course_id: int, section: Optional[str] = None) -> List[Dict[str, Any]]:
+    """List materials for a course, optionally filtered by section."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if section:
+        cursor.execute("""
+            SELECT * FROM course_materials
+            WHERE course_id = ? AND section = ?
+            ORDER BY id ASC
+        """, (course_id, section))
+    else:
+        cursor.execute("""
+            SELECT * FROM course_materials
+            WHERE course_id = ?
+            ORDER BY section ASC, id ASC
+        """, (course_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows_to_dicts(rows)
+
+
+def get_course_material_by_id(material_id: int) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM course_materials WHERE id = ?", (material_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return dict(row) if row else None
+
+
+def delete_course_material(material_id: int) -> bool:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("DELETE FROM course_materials WHERE id = ?", (material_id,))
+    deleted = cursor.rowcount > 0
+    conn.commit()
+    conn.close()
+    return deleted
+
+
+def record_or_update_attendance(
+    course_id: int,
+    student_id: int,
+    absent_hours: int,
+    total_hours: int = 60,
+    absence_limit_hours: int = 15,
+    notes: str = ""
+) -> Dict[str, Any]:
+    """
+    Record or update attendance for a student.
+    Triggers automatic Azerbaijani notification when student approaches (>= 75%) or exceeds (>= 100%) absence limit.
+    """
+    conn = get_db_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        INSERT INTO course_attendance (course_id, student_id, total_hours, absence_limit_hours, absent_hours, notes, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(course_id, student_id) DO UPDATE SET
+            total_hours = excluded.total_hours,
+            absence_limit_hours = excluded.absence_limit_hours,
+            absent_hours = excluded.absent_hours,
+            notes = excluded.notes,
+            updated_at = CURRENT_TIMESTAMP
+    """, (course_id, student_id, total_hours, absence_limit_hours, absent_hours, notes or ""))
+
+    conn.commit()
+
+    # Get course and student details for notification
+    cursor.execute("SELECT code, title FROM courses WHERE id = ?", (course_id,))
+    course = cursor.fetchone()
+    cursor.execute("SELECT full_name FROM users WHERE id = ?", (student_id,))
+    student = cursor.fetchone()
+
+    percent_used = round((absent_hours / max(absence_limit_hours, 1)) * 100, 1)
+    status_az = "Normal"
+    is_warning = False
+    is_exceeded = False
+
+    c_code = course["code"] if course else f"Fənn #{course_id}"
+    c_title = course["title"] if course else ""
+    s_name = student["full_name"] if student else "Tələbə"
+
+    if absent_hours >= absence_limit_hours:
+        status_az = "Qayıb Limiti Aşıldı"
+        is_exceeded = True
+        notif_type = "attendance_critical"
+        notif_title = f"⚠️ Qayıb Limiti Aşıldı: {c_code}"
+        notif_msg = (
+            f"Hörmətli {s_name}, {c_title} ({c_code}) fənni üzrə icazə verilən qayıb limitini "
+            f"({absence_limit_hours} saat) aşdınız! Cari qayıbınız: {absent_hours} saat ({percent_used}%). "
+            f"Universitet qaydalarına əsasən imtahana buraxılmama riski mövcuddur. Təcili tyutorunuzla əlaqə saxlayın."
+        )
+        # Avoid duplicate spam for the exact same warning state if already present and unread
+        cursor.execute(
+            "SELECT id FROM notifications WHERE user_id = ? AND type = ? AND title LIKE ? AND is_read = 0",
+            (student_id, notif_type, f"%{c_code}%")
+        )
+        if not cursor.fetchone():
+            cursor.execute(
+                "INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)",
+                (student_id, notif_title, notif_msg, notif_type)
+            )
+            conn.commit()
+    elif absent_hours >= (0.75 * absence_limit_hours):
+        status_az = "Limitə Yaxınlaşır"
+        is_warning = True
+        notif_type = "attendance_warning"
+        notif_title = f"⚠️ Qayıb Limitinə Yaxınlaşma Xəbərdarlığı: {c_code}"
+        notif_msg = (
+            f"Hörmətli {s_name}, {c_title} ({c_code}) fənni üzrə qayıb limitinə yaxınlaşırsınız. "
+            f"İcazə verilən limit: {absence_limit_hours} saat, cari qayıbınız: {absent_hours} saat ({percent_used}%). "
+            f"Dərslərdə mütəmadi iştirak etməyiniz xahiş olunur."
+        )
+        cursor.execute(
+            "SELECT id FROM notifications WHERE user_id = ? AND type = ? AND title LIKE ? AND is_read = 0",
+            (student_id, notif_type, f"%{c_code}%")
+        )
+        if not cursor.fetchone():
+            cursor.execute(
+                "INSERT INTO notifications (user_id, title, message, type) VALUES (?, ?, ?, ?)",
+                (student_id, notif_title, notif_msg, notif_type)
+            )
+            conn.commit()
+
+    conn.close()
+
+    return {
+        "course_id": course_id,
+        "student_id": student_id,
+        "total_hours": total_hours,
+        "absence_limit_hours": absence_limit_hours,
+        "absent_hours": absent_hours,
+        "percentage": percent_used,
+        "status_az": status_az,
+        "is_warning": is_warning,
+        "is_exceeded": is_exceeded,
+        "notes": notes
+    }
+
+
+def get_course_attendance(course_id: int, student_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """List attendance for all students or a specific student in a course."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    if student_id:
+        cursor.execute("""
+            SELECT ca.*, u.full_name as student_name, u.email as student_email, g.name as group_name
+            FROM course_attendance ca
+            JOIN users u ON ca.student_id = u.id
+            LEFT JOIN student_groups g ON u.group_id = g.id
+            WHERE ca.course_id = ? AND ca.student_id = ?
+        """, (course_id, student_id))
+    else:
+        cursor.execute("""
+            SELECT ca.*, u.full_name as student_name, u.email as student_email, g.name as group_name
+            FROM course_attendance ca
+            JOIN users u ON ca.student_id = u.id
+            LEFT JOIN student_groups g ON u.group_id = g.id
+            WHERE ca.course_id = ?
+            ORDER BY u.full_name ASC
+        """, (course_id,))
+    rows = cursor.fetchall()
+    conn.close()
+
+    result = []
+    for r in rows:
+        d = dict(r)
+        limit = max(d.get("absence_limit_hours") or 15, 1)
+        absent = d.get("absent_hours") or 0
+        pct = round((absent / limit) * 100, 1)
+        d["percentage"] = pct
+        if absent >= limit:
+            d["status_az"] = "Qayıb Limiti Aşıldı"
+            d["is_exceeded"] = True
+            d["is_warning"] = False
+        elif absent >= 0.75 * limit:
+            d["status_az"] = "Limitə Yaxınlaşır"
+            d["is_exceeded"] = False
+            d["is_warning"] = True
+        else:
+            d["status_az"] = "Normal Davamiyyət"
+            d["is_exceeded"] = False
+            d["is_warning"] = False
+        result.append(d)
+    return result
+
+
+def get_student_course_attendance(student_id: int, course_id: int) -> Optional[Dict[str, Any]]:
+    records = get_course_attendance(course_id, student_id=student_id)
+    return records[0] if records else None
 
 
 # ---------------- SEEDING INITIAL DATA ----------------
@@ -1076,7 +1343,7 @@ def seed_initial_data():
 
     f1 = write_sample(
         "CS101_Midterm_Paper_S1.pdf",
-        "=== BAKI DÖVLƏT UNİVERSİTETİ / İMTAHAN VƏRƏQİ ===\n"
+        "=== QARABAĞ UNİVERSİTETİ / İMTAHAN VƏRƏQİ ===\n"
         "Fənn: CS101 Alqoritmlər və Məlumat Strukturları (Qrup-101)\n"
         "Sual 1: Red-Black Trees balanslaşdırma və rotasiya qaydaları.\n"
         "Həll: O(log n) axtarış və dinamik balans rotasiyaları mükəmməl çəkilib.\n"
@@ -1164,3 +1431,94 @@ def seed_initial_data():
         "Tyutor tərəfindən şəxsi tələbə kabinetiniz açıldı. Təhlükəsizlik məqsədilə ilk girişdə şəxsi şifrənizi təyin edin.",
         "system"
     )
+
+    # 7. Blackboard Course Materials (Sillabus, Dərslər, Tapşırıqlar)
+    # Materials for CS101 (Alqoritmlər və Məlumat Strukturları)
+    syl_pdf = write_sample("CS101_Sillabus_2026.pdf", "CS101 Fənn Sillabusu: Alqoritmlər və Məlumat Strukturları. Həftəlik mövzular, kredit balı və qiymətləndirmə meyarları.")
+    create_course_material(
+        course_id=c_algo,
+        section="syllabus",
+        title="CS101 Rəsmi Fənn Sillabusu (2026)",
+        description="Fənnin məqsədi, tədris planı, həftəlik mövzular və imtahan bal bölgüsü.",
+        material_type="pdf",
+        file_name="CS101_Sillabus_2026.pdf",
+        file_path=syl_pdf
+    )
+
+    d1_pptx = write_sample("CS101_Ders_01_Murekkeblik.pptx", "CS101 Mühazirə 1: Alqoritmlərin asimptotik analizi və Big-O slaydı.")
+    create_course_material(
+        course_id=c_algo,
+        section="lessons",
+        title="Mühazirə 1: Asimptotik Analiz və Big-O Notasiyası",
+        description="Vaxt və yaddaş mürəkkəbliyinin riyazi qiymətləndirilməsi təqdimatı.",
+        material_type="powerpoint",
+        file_name="CS101_Ders_01_Murekkeblik.pptx",
+        file_path=d1_pptx
+    )
+
+    d2_pdf = write_sample("CS101_Ders_02_Agaclar.pdf", "CS101 Mühazirə 2: Binar Axtarış Ağacları, Balanslaşdırma və AVL rotasiyaları.")
+    create_course_material(
+        course_id=c_algo,
+        section="lessons",
+        title="Mühazirə 2: Binar Axtarış Ağacları və AVL",
+        description="Ağac strukturlarında axtarış, əlavəetmə və rotasiya mexanizmləri.",
+        material_type="pdf",
+        file_name="CS101_Ders_02_Agaclar.pdf",
+        file_path=d2_pdf
+    )
+
+    create_course_material(
+        course_id=c_algo,
+        section="lessons",
+        title="Mühazirə 3: Qraf Alqoritmləri və Dijkstra (Video)",
+        description="Qraf üzərində ən qısa yolun tapılması alqoritminin video izahı.",
+        material_type="video",
+        link_url="https://www.youtube.com/watch?v=CS101_Qraf_Dijkstra"
+    )
+
+    lab1_docx = write_sample("CS101_Laboratoriya_01.docx", "CS101 Laboratoriya İşi №1: Merge Sort və Quick Sort müqayisəli tətbiqi.")
+    create_course_material(
+        course_id=c_algo,
+        section="assignments",
+        title="Laboratoriya İşi №1: Sıralama Alqoritmlərinin Real Müqayisəsi",
+        description="Python/C++ dilində böyük massivlər üzərində müqayisəli test aparılması və hesabatın hazırlanması.",
+        material_type="word",
+        file_name="CS101_Laboratoriya_01.docx",
+        file_path=lab1_docx
+    )
+
+    create_course_material(
+        course_id=c_algo,
+        section="assignments",
+        title="Fərdi Layihə: Şəhər Nəqliyyat Şəbəkəsi Simulyasiyası",
+        description="Dijkstra və A* alqoritmlərindən istifadə edərək ən optimal yol planlaşdırma layihəsi.",
+        material_type="link",
+        link_url="https://github.com/qarabaq-uni/cs101-transport-project"
+    )
+
+    # Materials for MATH101 (Riyazi Analiz)
+    math_syl = write_sample("MATH101_Sillabus_2026.pdf", "MATH101 Riyazi Analiz fənninin rəsmi sillabusu.")
+    create_course_material(
+        course_id=c_math,
+        section="syllabus",
+        title="MATH101 Riyazi Analiz Sillabusu",
+        description="Limitlər, diferensial və inteqral hesablama proqramı.",
+        material_type="pdf",
+        file_name="MATH101_Sillabus_2026.pdf",
+        file_path=math_syl
+    )
+
+    # 8. Student Attendance & Absence Tracking (Qayıb Limiti və Davamiyyət)
+    # Student 1 (Ələkbər Sadıqov): Normal attendance
+    record_or_update_attendance(c_algo, s1_id, absent_hours=4, total_hours=60, absence_limit_hours=15, notes="Dərslərdə müntəzəm iştirak edir.")
+    record_or_update_attendance(c_math, s1_id, absent_hours=2, total_hours=60, absence_limit_hours=15, notes="Davamiyyət yüksəkdir.")
+
+    # Student 2 (Murad Hüseynov): Approaching and exceeding limit
+    # CS101: 12 hours out of 15 limit (80% -> warning notification)
+    record_or_update_attendance(c_algo, s2_id, absent_hours=12, total_hours=60, absence_limit_hours=15, notes="Qayıb limitinə yaxınlaşır.")
+    # MATH101: 16 hours out of 15 limit (106% -> critical limit exceeded notification)
+    record_or_update_attendance(c_math, s2_id, absent_hours=16, total_hours=60, absence_limit_hours=15, notes="Qayıb limiti aşıldı! İmtahana buraxılmama riski.")
+
+    # Student 3 & 4
+    record_or_update_attendance(c_algo, s3_id, absent_hours=0, total_hours=60, absence_limit_hours=15, notes="Mükəmməl davamiyyət.")
+    record_or_update_attendance(c_algo, s4_id, absent_hours=6, total_hours=60, absence_limit_hours=15, notes="Normal davamiyyət.")

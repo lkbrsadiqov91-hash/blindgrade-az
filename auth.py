@@ -88,25 +88,31 @@ def parse_and_validate_token(token: str) -> Optional[Dict[str, Any]]:
 def get_current_user_from_header(
     authorization: Optional[str] = Header(None),
     token: Optional[str] = Query(None),
+    access_token: Optional[str] = Query(None),
+    auth_token: Optional[str] = Query(None),
     blindgrade_token: Optional[str] = Cookie(None)
 ) -> Dict[str, Any]:
     """
     Dependency to retrieve and validate authenticated user.
     Accepts:
     1. Bearer token in Authorization header
-    2. token in query parameters (?token=...)
+    2. token, access_token, or auth_token in query parameters (?token=...)
     3. blindgrade_token in HTTP cookies
     """
     raw_token = None
-    if authorization:
+    if isinstance(authorization, str) and authorization.strip():
         parts = authorization.split()
         if len(parts) == 2 and parts[0].lower() == "bearer":
             raw_token = parts[1]
         elif len(parts) == 1:
             raw_token = parts[0]
-    elif token:
+    elif isinstance(token, str) and token.strip():
         raw_token = token.strip()
-    elif blindgrade_token:
+    elif isinstance(access_token, str) and access_token.strip():
+        raw_token = access_token.strip()
+    elif isinstance(auth_token, str) and auth_token.strip():
+        raw_token = auth_token.strip()
+    elif isinstance(blindgrade_token, str) and blindgrade_token.strip():
         raw_token = blindgrade_token.strip()
 
     if not raw_token:

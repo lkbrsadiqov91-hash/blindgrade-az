@@ -1,7 +1,7 @@
 {
-  "name": "BlindGrade AZ - İmtahan və Qiymətləndirmə Portalı",
-  "short_name": "BlindGrade",
-  "description": "Universitetlər üçün Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portalı",
+  "name": "Qarabağ Universiteti - BlindGrade AZ İmtahan və Tədris Portalı",
+  "short_name": "Qarabağ Uni",
+  "description": "Qarabağ Universiteti üzrə Anonim Rubrik Qiymətləndirmə, Fənn Bölmələri və Şəxsi Tələbə Kabineti",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0f172a",

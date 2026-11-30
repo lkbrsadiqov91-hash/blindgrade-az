@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#1e3a8a">
-  <title>BlindGrade AZ - İmtahan və Qiymətləndirmə Portalı</title>
+  <title>Qarabağ Universiteti - BlindGrade AZ İmtahan və Tədris Portalı</title>
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="icon" type="image/png" href="/static/icons/icon-192.png">
@@ -13,12 +13,8 @@
 
   <!-- Top Navigation Bar -->
   <header class="navbar">
-    <div class="brand" onclick="app.navigateHome()">
-      <div class="brand-icon">🎓</div>
-      <div class="brand-text">
-        <h1>BlindGrade AZ</h1>
-        <p>Anonim İmtahan, Qrup Tədris və Qiymətləndirmə Portalı</p>
-      </div>
+    <div class="brand" onclick="app.navigateHome()" style="display: flex; align-items: center; gap: 0.85rem; cursor: pointer;">
+      <img src="/static/karabakh_uni_logo.svg" alt="Qarabağ Universiteti" class="brand-logo-img">
     </div>
 
     <div class="nav-actions">
@@ -504,38 +500,79 @@
     </div>
   </div>
 
-  <!-- Modal: Upload Student Exam Sheet (Tyutor) -->
+  <!-- Modal: Upload Student Exam Sheet (Tyutor - Multi-Page Image-to-PDF Builder) -->
   <div class="modal-overlay" id="uploadSheetModal">
-    <div class="modal-content">
+    <div class="modal-content" style="max-width: 680px;">
       <div class="modal-header">
-        <h3 class="modal-title">İmtahan Vərəqi Yüklə və Anonim Kod Təyin Et</h3>
+        <div>
+          <h3 class="modal-title">İmtahan Vərəqi Yüklə və Anonimləşdir</h3>
+          <p style="font-size: 0.8rem; color: var(--slate-600);">Çoxsəhifəli vərəqlər avtomatik tək PDF faylında birləşdirilir</p>
+        </div>
         <button class="modal-close" onclick="app.closeModal('uploadSheetModal')">&times;</button>
       </div>
       <form id="uploadSheetForm" onsubmit="app.handleUploadSubmission(event)">
         <div class="modal-body">
           <input type="hidden" id="uploadExamId">
+          
           <div class="form-group">
             <label for="uploadStudentSelect">Tələbə Seçin</label>
             <select id="uploadStudentSelect" class="form-select" required>
               <!-- Populated via JS -->
             </select>
           </div>
-          <div class="form-group">
-            <label for="uploadFileInput">İmtahan Vərəqi Faylı (.pdf, .png, .jpg)</label>
-            <input type="file" id="uploadFileInput" class="form-input" accept=".pdf,.png,.jpg,.jpeg">
-            <small style="color: var(--slate-400);">Fayl seçilməsə, avtomatik nümunəvi imtahan vərəqi yaradılacaq.</small>
+
+          <!-- Builder Mode Switcher -->
+          <div class="builder-toggle-group">
+            <button type="button" class="builder-toggle-btn active" id="btnModeSingle" onclick="app.switchUploadMode('single')">
+              📄 Tək Fayl (PDF / Şəkil)
+            </button>
+            <button type="button" class="builder-toggle-btn" id="btnModeMulti" onclick="app.switchUploadMode('multi')">
+              📑 Çoxsəhifəli Vərəq Quraşdırıcı (6, 9+ səhifə)
+            </button>
           </div>
-          <div class="form-group">
-            <label for="uploadNotes">Tələbənin İmtahan Həlli / Cavab İcmalı</label>
-            <textarea id="uploadNotes" class="form-textarea" rows="3" placeholder="Sual və tapşırıqların həlli üzrə qısa qeyd..."></textarea>
+
+          <!-- Single File Input Section -->
+          <div id="singleFileUploadSection">
+            <div class="form-group">
+              <label for="uploadFileInput">İmtahan Vərəqi Faylı (.pdf, .png, .jpg, .webp)</label>
+              <input type="file" id="uploadFileInput" class="form-input" accept=".pdf,.png,.jpg,.jpeg,.webp">
+              <small style="color: var(--slate-400);">Fayl seçilməsə, avtomatik nümunəvi imtahan vərəqi yaradılacaq.</small>
+            </div>
           </div>
-          <div style="background: var(--slate-50); padding: 0.75rem; border-radius: var(--radius-sm); font-size: 0.8rem; color: var(--slate-600);">
-            ℹ️ Vərəq yüklənən kimi sistem tərəfindən dərhal unikal <strong>ANON-XXXX</strong> kodu generasiya olunacaq. Müəllimə yalnız bu kod ötürüləcək.
+
+          <!-- Multi-Page Image Builder Section -->
+          <div id="multiPageUploadSection" style="display: none;">
+            <div class="form-group">
+              <label for="uploadMultiImagesInput">Vərəq Səhifələri Şəkillərini Seçin (Çoxsaylı Seçim: .png, .jpg, .jpeg, .webp)</label>
+              <input type="file" id="uploadMultiImagesInput" class="form-input" accept=".png,.jpg,.jpeg,.webp" multiple onchange="app.handleMultiImagesSelected(event)">
+              <small style="color: var(--slate-400);">Məsələn, 6 əsas səhifə və ya 9 səhifə (əlavə vərəqlərlə). Səhifə sırasını aşağıdan tənzimləyə bilərsiniz.</small>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin: 0.75rem 0 0.35rem;">
+              <span style="font-weight: 700; font-size: 0.88rem;">Səhifələr və Sıralama:</span>
+              <span class="page-count-badge" id="multiPageCountBadge">0 səhifə seçilib</span>
+            </div>
+
+            <!-- Ordered List of Pages -->
+            <div class="page-builder-list" id="pageBuilderListContainer">
+              <div style="text-align: center; padding: 1.5rem; color: var(--slate-400); font-size: 0.82rem;">
+                Hələ heç bir səhifə şəkli seçilməyib. Yuxarıdan çoxsaylı şəkil seçin.
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-top: 1rem;">
+            <label for="uploadNotes">Tələbənin İmtahan Həlli / Cavab İcmalı (Qeyd)</label>
+            <textarea id="uploadNotes" class="form-textarea" rows="2" placeholder="Sual və tapşırıqların həlli üzrə qısa qeyd və ya səhifə şərhləri..."></textarea>
+          </div>
+
+          <div style="background: var(--slate-50); padding: 0.75rem; border-radius: var(--radius-sm); font-size: 0.8rem; color: var(--slate-600); border-left: 3px solid var(--accent);">
+            ℹ️ Bütün səhifələr backend tərəfindən avtomatik vahid PDF-də birləşdirilir və unikal <strong>ANON-XXXX</strong> kodu ilə müəllimə anonim ötürülür.
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="app.closeModal('uploadSheetModal')">Ləğv Et</button>
-          <button type="submit" class="btn btn-primary">Yüklə və Anonimləşdir</button>
+          <button type="submit" class="btn btn-primary" id="btnSubmitUploadSheet">Yüklə və Anonimləşdir</button>
         </div>
       </form>
     </div>
@@ -685,6 +722,173 @@
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" onclick="app.closeModal('newExamModal')">Ləğv Et</button>
           <button type="submit" class="btn btn-primary">İmtahanı Təsdiqlə</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Blackboard Course Sections (Sillabus, Dərslər, Tapşırıqlar, Qayıb Limiti) -->
+  <div class="modal-overlay" id="courseSectionsModal">
+    <div class="modal-content" style="max-width: 920px; width: 95%; max-height: 94vh;">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title" id="courseSectionsModalTitle">Fənn Bölmələri</h3>
+          <p style="font-size: 0.8rem; color: var(--slate-600);" id="courseSectionsModalSub">Sillabus, Dərslər, Tapşırıqlar və Davamiyyət</p>
+        </div>
+        <div style="display: flex; gap: 0.5rem; align-items: center;">
+          <button class="btn btn-sm btn-primary" id="btnAddMaterialBtn" style="display: none;" onclick="app.openAddMaterialModal()">+ Material Əlavə Et</button>
+          <button class="modal-close" onclick="app.closeModal('courseSectionsModal')">&times;</button>
+        </div>
+      </div>
+      <div class="modal-body" style="padding: 1.25rem;">
+        <!-- Blackboard Tabs -->
+        <div class="blackboard-tabs">
+          <button class="blackboard-tab-btn active" id="bbTabSyllabus" onclick="app.switchBlackboardTab('syllabus')">
+            📑 Sillabus
+          </button>
+          <button class="blackboard-tab-btn" id="bbTabLessons" onclick="app.switchBlackboardTab('lessons')">
+            📚 Dərslər
+          </button>
+          <button class="blackboard-tab-btn" id="bbTabAssignments" onclick="app.switchBlackboardTab('assignments')">
+            📝 Tapşırıqlar
+          </button>
+          <button class="blackboard-tab-btn" id="bbTabAttendance" onclick="app.switchBlackboardTab('attendance')">
+            ⏱️ Qayıb Limiti və Davamiyyət
+          </button>
+        </div>
+
+        <!-- Section 1: Syllabus -->
+        <div id="bbSectionSyllabus" class="bb-section-panel">
+          <div id="bbSyllabusList">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Section 2: Lessons -->
+        <div id="bbSectionLessons" class="bb-section-panel" style="display: none;">
+          <div id="bbLessonsList">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Section 3: Assignments -->
+        <div id="bbSectionAssignments" class="bb-section-panel" style="display: none;">
+          <div id="bbAssignmentsList">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- Section 4: Attendance -->
+        <div id="bbSectionAttendance" class="bb-section-panel" style="display: none;">
+          <div id="bbAttendanceContainer">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="app.closeModal('courseSectionsModal')">Bağla</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Add Course Material (Tutor/Teacher) -->
+  <div class="modal-overlay" id="addMaterialModal">
+    <div class="modal-content" style="max-width: 550px;">
+      <div class="modal-header">
+        <h3 class="modal-title">Fənn Materialı Əlavə Et</h3>
+        <button class="modal-close" onclick="app.closeModal('addMaterialModal')">&times;</button>
+      </div>
+      <form id="addMaterialForm" onsubmit="app.handleSaveMaterial(event)">
+        <div class="modal-body">
+          <input type="hidden" id="matCourseId">
+          <div class="form-group">
+            <label for="matSectionSelect">Bölmə</label>
+            <select id="matSectionSelect" class="form-select" required>
+              <option value="syllabus">📑 Sillabus</option>
+              <option value="lessons">📚 Dərslər</option>
+              <option value="assignments">📝 Tapşırıqlar</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="matTitle">Materialın Başlığı</label>
+            <input type="text" id="matTitle" class="form-input" placeholder="məs: Mühazirə 1: Giriş və Mürəkkəblik" required>
+          </div>
+          <div class="form-group">
+            <label for="matDescription">Qısa İzah / Məlumat</label>
+            <textarea id="matDescription" class="form-textarea" rows="2" placeholder="Tələbələr üçün qısa açıqlama..."></textarea>
+          </div>
+          <div class="form-group">
+            <label for="matTypeSelect">Material Formatı</label>
+            <select id="matTypeSelect" class="form-select" required onchange="app.handleMaterialTypeChange()">
+              <option value="pdf">PDF Sənədi (.pdf)</option>
+              <option value="powerpoint">PowerPoint Təqdimatı (.ppt, .pptx)</option>
+              <option value="word">Word Sənədi (.doc, .docx)</option>
+              <option value="image">Şəkil / Sxem (.png, .jpg, .webp)</option>
+              <option value="video">Video Dərs (URL və ya fayl)</option>
+              <option value="link">Veb Keçid / İnternet Resursu (Link)</option>
+            </select>
+          </div>
+          <div class="form-group" id="matFileInputGroup">
+            <label for="matFileInput">Fayl Seçin</label>
+            <input type="file" id="matFileInput" class="form-input" accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.ppt,.pptx,.mp4">
+          </div>
+          <div class="form-group" id="matLinkInputGroup" style="display: none;">
+            <label for="matLinkUrl">Veb / Video Keçid Ünvanı (URL)</label>
+            <input type="url" id="matLinkUrl" class="form-input" placeholder="https://...">
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('addMaterialModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">Əlavə Et</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Update Student Attendance (Tutor/Teacher) -->
+  <div class="modal-overlay" id="updateAttendanceModal">
+    <div class="modal-content" style="max-width: 520px;">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Davamiyyət və Qayıb Qeydiyyatı</h3>
+          <p style="font-size: 0.8rem; color: var(--slate-600);" id="attModalStudentName">Tələbə: -</p>
+        </div>
+        <button class="modal-close" onclick="app.closeModal('updateAttendanceModal')">&times;</button>
+      </div>
+      <form id="updateAttendanceForm" onsubmit="app.handleSaveAttendance(event)">
+        <div class="modal-body">
+          <input type="hidden" id="attCourseId">
+          <input type="hidden" id="attStudentId">
+
+          <div class="form-group">
+            <label for="attAbsentHours">Buraxılmış Dərs Saatı (Qayıb Saatı)</label>
+            <input type="number" id="attAbsentHours" class="form-input" min="0" max="60" required oninput="app.previewAttendanceStatus()">
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+            <div class="form-group">
+              <label for="attTotalHours">Cəmi Fənn Saatı</label>
+              <input type="number" id="attTotalHours" class="form-input" value="60" min="10" max="120" required oninput="app.previewAttendanceStatus()">
+            </div>
+            <div class="form-group">
+              <label for="attLimitHours">Qayıb Limiti (Saat)</label>
+              <input type="number" id="attLimitHours" class="form-input" value="15" min="1" max="40" required oninput="app.previewAttendanceStatus()">
+            </div>
+          </div>
+
+          <!-- Dynamic Status Preview -->
+          <div id="attStatusPreviewBox" style="padding: 0.85rem; border-radius: var(--radius-sm); margin: 0.5rem 0; font-size: 0.84rem;">
+            <!-- Rendered by JS -->
+          </div>
+
+          <div class="form-group">
+            <label for="attNotes">Qeyd və ya İzah</label>
+            <textarea id="attNotes" class="form-textarea" rows="2" placeholder="Üzrlü/üzrsüz səbəb qeydi..."></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('updateAttendanceModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">Davamiyyəti Saxla</button>
         </div>
       </form>
     </div>

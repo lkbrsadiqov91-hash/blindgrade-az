@@ -8,7 +8,7 @@ import json
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Response
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Response, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -23,11 +23,12 @@ from auth import (
     get_current_user_from_header, require_role
 )
 import database as db
+import pdf_builder
 
 app = FastAPI(
     title="BlindGrade AZ API",
-    description="Universitetlər üçün Qrup Tədris İdarəetməsi, Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portalı",
-    version="2.0.0"
+    description="Qarabağ Universiteti üçün Qrup Tədris İdarəetməsi, Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portalı",
+    version="2.1.0"
 )
 
 app.add_middleware(
@@ -42,6 +43,7 @@ app.add_middleware(
 def on_startup():
     os.makedirs(UPLOAD_DIR, exist_ok=True)
     os.makedirs(UPLOAD_DIR / "samples", exist_ok=True)
+    os.makedirs(UPLOAD_DIR / "courses", exist_ok=True)
     db.init_db()
     db.seed_initial_data()
 
@@ -112,6 +114,14 @@ class GradeCriterionScore(BaseModel):
 class SubmitGradeRequest(BaseModel):
     criteria_scores: List[GradeCriterionScore]
     feedback: Optional[str] = ""
+
+
+class AttendanceUpdateRequest(BaseModel):
+    student_id: int
+    absent_hours: int = Field(..., ge=0)
+    total_hours: Optional[int] = Field(60, ge=1)
+    absence_limit_hours: Optional[int] = Field(15, ge=1)
+    notes: Optional[str] = ""
 
 
 # ---------------- AUTH & USER ENDPOINTS ----------------
@@ -484,14 +494,36 @@ def list_submissions_for_tutor(
     }
 
 
+def extract_upload_content(uploaded_file) -> bytes:
+    """Safely extract bytes from UploadFile without blocking event loops."""
+    if hasattr(uploaded_file, "file") and hasattr(uploaded_file.file, "read"):
+        try:
+            uploaded_file.file.seek(0)
+        except Exception:
+            pass
+        return uploaded_file.file.read()
+    if hasattr(uploaded_file, "read"):
+        data = uploaded_file.read()
+        return data if isinstance(data, bytes) else b""
+    return b""
+
+
 @app.post("/api/exams/{exam_id}/upload-submission", tags=["Tutor Workflow"])
-async def upload_student_exam_sheet(
+def upload_student_exam_sheet(
     exam_id: int,
     student_id: int = Form(...),
     preview_notes: Optional[str] = Form(""),
+    page_count: Optional[int] = Form(None),
     file: Optional[UploadFile] = File(None),
+    files: Optional[List[UploadFile]] = File(None),
     user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
 ):
+    """
+    Upload student exam sheet:
+    - Single file (PDF or image)
+    - OR Multi-page image-to-PDF builder (.png, .jpg, .jpeg, .webp) with varying page counts
+      (e.g., 6 pages or 9 pages with extra sheets), ordering, and automatic PDF merging.
+    """
     exam = db.get_exam_by_id(exam_id)
     if not exam:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı.")
@@ -502,23 +534,45 @@ async def upload_student_exam_sheet(
 
     filename = f"Exam_{exam_id}_Student_{student_id}.pdf"
     target_path = UPLOAD_DIR / filename
+    actual_pages = 1
 
-    if file and file.filename:
-        filename = f"Exam_{exam_id}_{file.filename}"
-        target_path = UPLOAD_DIR / filename
-        content = await file.read()
-        with open(target_path, "wb") as f:
-            f.write(content)
-        file_ext = filename.split(".")[-1].lower()
+    uploaded_files = []
+    if files:
+        uploaded_files = [f for f in files if f and f.filename]
+    if not uploaded_files and file and file.filename:
+        uploaded_files = [file]
+
+    image_exts = (".png", ".jpg", ".jpeg", ".webp")
+
+    if uploaded_files:
+        is_all_images = all(f.filename.lower().endswith(image_exts) for f in uploaded_files)
+        if len(uploaded_files) > 1 or is_all_images:
+            image_bytes_list = []
+            for f in uploaded_files:
+                b = extract_upload_content(f)
+                image_bytes_list.append(b)
+
+            merged_count = pdf_builder.build_pdf_from_images(image_bytes_list, target_path)
+            actual_pages = page_count if (page_count and page_count > 0) else merged_count
+            file_ext = "pdf"
+        else:
+            first_f = uploaded_files[0]
+            ext = first_f.filename.split(".")[-1].lower()
+            content = extract_upload_content(first_f)
+            with open(target_path, "wb") as f:
+                f.write(content)
+            file_ext = ext
+            actual_pages = page_count or 1
     else:
         with open(target_path, "w", encoding="utf-8") as f:
             f.write(
-                f"=== BLINDGRADE AZ RƏQƏMSAL İMTAHAN VƏRƏQİ ===\n"
+                f"=== QARABAĞ UNİVERSİTETİ RƏQƏMSAL İMTAHAN VƏRƏQİ ===\n"
                 f"İmtahan: {exam['title']} ({exam['exam_type']})\n"
                 f"Fənn Kodu: {exam['course_code']}\n"
                 f"Tələbənin Həlli:\n{preview_notes or 'İmtahan suallarının ətraflı cavabları və kod həlləri.'}\n"
             )
         file_ext = "pdf"
+        actual_pages = page_count or 1
 
     try:
         sub = db.create_submission(
@@ -527,7 +581,8 @@ async def upload_student_exam_sheet(
             file_name=filename,
             file_path=str(target_path),
             file_type=file_ext,
-            content_preview=preview_notes or "Rəqəmsal imtahan vərəqi yükləndi"
+            content_preview=preview_notes or f"Rəqəmsal imtahan vərəqi ({actual_pages} səhifə)",
+            page_count=actual_pages
         )
     except Exception as e:
         raise HTTPException(
@@ -538,8 +593,30 @@ async def upload_student_exam_sheet(
     return {
         "success": True,
         "submission": sub,
-        "message": f"Vərəq uğurla yükləndi və anonim kod təyin edildi: {sub['anonymous_code']}"
+        "page_count": actual_pages,
+        "message": f"İmtahan vərəqi ({actual_pages} səhifə) uğurla yükləndi və anonim kod təyin edildi: {sub['anonymous_code']}"
     }
+
+
+@app.post("/api/exams/{exam_id}/upload-multipage-submission", tags=["Tutor Workflow"])
+def upload_multipage_submission_alias(
+    exam_id: int,
+    student_id: int = Form(...),
+    preview_notes: Optional[str] = Form(""),
+    page_count: Optional[int] = Form(None),
+    files: List[UploadFile] = File(...),
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
+):
+    """Direct multi-page image builder endpoint."""
+    return upload_student_exam_sheet(
+        exam_id=exam_id,
+        student_id=student_id,
+        preview_notes=preview_notes,
+        page_count=page_count,
+        file=None,
+        files=files,
+        user=user
+    )
 
 
 @app.post("/api/exams/{exam_id}/assign-to-teacher", tags=["Tutor Workflow"])
@@ -685,7 +762,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 def detect_media_type(file_path: Path, file_name: str) -> str:
-    """Helper to detect appropriate media type for PDFs, images, and text."""
+    """Helper to detect appropriate media type for PDFs, images, office docs, and video."""
     lower = file_name.lower()
     if lower.endswith(".pdf"):
         try:
@@ -698,8 +775,20 @@ def detect_media_type(file_path: Path, file_name: str) -> str:
         return "image/png"
     elif lower.endswith((".jpg", ".jpeg")):
         return "image/jpeg"
+    elif lower.endswith(".webp"):
+        return "image/webp"
     elif lower.endswith((".txt", ".md")):
         return "text/plain; charset=utf-8"
+    elif lower.endswith(".docx"):
+        return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    elif lower.endswith(".doc"):
+        return "application/msword"
+    elif lower.endswith(".pptx"):
+        return "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    elif lower.endswith(".ppt"):
+        return "application/vnd.ms-powerpoint"
+    elif lower.endswith((".mp4", ".webm", ".mov")):
+        return "video/mp4"
     return "application/octet-stream"
 
 
@@ -709,7 +798,7 @@ def download_uploaded_file(
     user: Dict[str, Any] = Depends(get_current_user_from_header)
 ):
     """
-    Authenticated inline preview / download of exam sheets.
+    Authenticated inline preview / download of exam sheets and course materials.
     Accepts Bearer token in Authorization header OR in ?token= query parameter.
     Serves with inline Content-Disposition and protects blind-grading anonymity.
     """
@@ -721,7 +810,9 @@ def download_uploaded_file(
     if not file_path.exists():
         file_path = UPLOAD_DIR / "samples" / safe_name
     if not file_path.exists():
-        raise HTTPException(status_code=404, detail="İmtahan vərəqi tapılmadı.")
+        file_path = UPLOAD_DIR / "courses" / safe_name
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="Fayl tapılmadı.")
 
     sub = db.get_submission_by_filename(safe_name)
     user_role = user.get("role")
@@ -749,6 +840,180 @@ def download_uploaded_file(
         media_type=media_type,
         headers={"Content-Disposition": f'inline; filename="{client_filename}"'}
     )
+
+
+@app.get("/api/student/submissions/{submission_id}/sheet", tags=["Student Cabinet"])
+def get_student_submission_sheet(
+    submission_id: int,
+    user: Dict[str, Any] = Depends(require_role(ROLES["STUDENT"]))
+):
+    """Student views their own exam sheet if revealed."""
+    sub = db.get_submission_by_id(submission_id)
+    if not sub:
+        raise HTTPException(status_code=404, detail="İmtahan vərəqi tapılmadı.")
+    if sub.get("student_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="İcazə verilmədi. Bu vərəq sizə aid deyil.")
+    if sub.get("exam_status") != "revealed_and_distributed":
+        raise HTTPException(status_code=403, detail="İmtahan nəticələri hələ rəsmi açıqlanmayıb.")
+
+    file_name = Path(sub["file_name"]).name
+    file_path = UPLOAD_DIR / file_name
+    if not file_path.exists():
+        file_path = UPLOAD_DIR / "samples" / file_name
+    if not file_path.exists() and sub.get("file_path"):
+        cand = Path(sub["file_path"])
+        if cand.exists():
+            file_path = cand
+    if not file_path.exists():
+        raise HTTPException(status_code=404, detail="İmtahan vərəqi faylı tapılmadı.")
+
+    media_type = detect_media_type(file_path, file_name)
+    return FileResponse(
+        file_path,
+        media_type=media_type,
+        headers={"Content-Disposition": f'inline; filename="{file_name}"'}
+    )
+
+
+# ---------------- BLACKBOARD SUBJECT SECTIONS & ATTENDANCE ----------------
+
+@app.get("/api/courses/{course_id}/sections", tags=["Course Sections"])
+def get_course_sections(
+    course_id: int,
+    user: Dict[str, Any] = Depends(get_current_user_from_header)
+):
+    """
+    Get all sections of a course:
+    - Sillabus (Syllabus)
+    - Dərslər (Lessons / Lecture Materials)
+    - Tapşırıqlar (Assignments)
+    - Qayıb Limiti və Davamiyyət (Absence Limit & Attendance)
+    """
+    conn = db.get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT c.*, tu.full_name as tutor_name, te.full_name as teacher_name, g.name as group_name
+        FROM courses c
+        JOIN users tu ON c.tutor_id = tu.id
+        JOIN users te ON c.teacher_id = te.id
+        LEFT JOIN student_groups g ON c.group_id = g.id
+        WHERE c.id = ?
+    """, (course_id,))
+    course = cursor.fetchone()
+    conn.close()
+
+    if not course:
+        raise HTTPException(status_code=404, detail="Fənn tapılmadı.")
+
+    syllabus = db.list_course_materials(course_id, section="syllabus")
+    lessons = db.list_course_materials(course_id, section="lessons")
+    assignments = db.list_course_materials(course_id, section="assignments")
+
+    if user["role"] == "student":
+        attendance_records = db.get_course_attendance(course_id, student_id=user["id"])
+    else:
+        attendance_records = db.get_course_attendance(course_id)
+
+    return {
+        "course": dict(course),
+        "syllabus": syllabus,
+        "lessons": lessons,
+        "assignments": assignments,
+        "attendance": attendance_records
+    }
+
+
+@app.post("/api/courses/{course_id}/materials", tags=["Course Sections"])
+def add_course_material(
+    course_id: int,
+    section: str = Form(..., pattern="^(syllabus|lessons|assignments)$"),
+    title: str = Form(..., min_length=2),
+    description: Optional[str] = Form(""),
+    material_type: str = Form(..., pattern="^(pdf|image|word|powerpoint|video|link)$"),
+    link_url: Optional[str] = Form(None),
+    file: Optional[UploadFile] = File(None),
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"], ROLES["TEACHER"]))
+):
+    """Upload material (PDF, image, Word, PPT, video, or link) for a course section."""
+    file_name = None
+    file_path = None
+
+    if file and file.filename:
+        courses_dir = UPLOAD_DIR / "courses"
+        courses_dir.mkdir(parents=True, exist_ok=True)
+        safe_name = f"Course_{course_id}_{Path(file.filename).name}"
+        target_path = courses_dir / safe_name
+        content = extract_upload_content(file)
+        with open(target_path, "wb") as f:
+            f.write(content)
+        file_name = safe_name
+        file_path = str(target_path)
+
+    mat_id = db.create_course_material(
+        course_id=course_id,
+        section=section,
+        title=title,
+        description=description or "",
+        material_type=material_type,
+        file_name=file_name,
+        file_path=file_path,
+        link_url=link_url
+    )
+
+    section_names = {
+        "syllabus": "Sillabus",
+        "lessons": "Dərslər",
+        "assignments": "Tapşırıqlar"
+    }
+
+    return {
+        "success": True,
+        "material_id": mat_id,
+        "message": f"Material '{title}' uğurla {section_names.get(section, section)} bölməsinə əlavə edildi."
+    }
+
+
+@app.delete("/api/materials/{material_id}", tags=["Course Sections"])
+def delete_course_material(
+    material_id: int,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"], ROLES["TEACHER"]))
+):
+    mat = db.get_course_material_by_id(material_id)
+    if not mat:
+        raise HTTPException(status_code=404, detail="Material tapılmadı.")
+    db.delete_course_material(material_id)
+    return {"success": True, "message": "Material uğurla silindi."}
+
+
+@app.get("/api/courses/{course_id}/attendance", tags=["Attendance"])
+def get_course_attendance_list(
+    course_id: int,
+    user: Dict[str, Any] = Depends(get_current_user_from_header)
+):
+    if user["role"] == "student":
+        return db.get_course_attendance(course_id, student_id=user["id"])
+    return db.get_course_attendance(course_id)
+
+
+@app.post("/api/courses/{course_id}/attendance", tags=["Attendance"])
+def update_course_attendance(
+    course_id: int,
+    req: AttendanceUpdateRequest,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"], ROLES["TEACHER"]))
+):
+    res = db.record_or_update_attendance(
+        course_id=course_id,
+        student_id=req.student_id,
+        absent_hours=req.absent_hours,
+        total_hours=req.total_hours or 60,
+        absence_limit_hours=req.absence_limit_hours or 15,
+        notes=req.notes or ""
+    )
+    return {
+        "success": True,
+        "attendance": res,
+        "message": f"Davamiyyət uğurla yeniləndi (Cari qayıb: {req.absent_hours} saat, status: {res['status_az']})."
+    }
 
 
 @app.get("/api/teacher/submissions/{submission_id}/sheet", tags=["Teacher Workflow"])

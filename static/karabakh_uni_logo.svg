@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 80" width="420" height="80">
+  <defs>
+    <linearGradient id="crestGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1e3a8a" />
+      <stop offset="100%" stop-color="#0f172a" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fbbf24" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+    <linearGradient id="tealGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#0284c7" />
+    </linearGradient>
+  </defs>
+
+  <!-- Emblem Crest Circle -->
+  <g transform="translate(10, 5)">
+    <!-- Outer Shield / Circle -->
+    <circle cx="35" cy="35" r="34" fill="url(#crestGrad)" stroke="url(#goldGrad)" stroke-width="2.5" />
+    <circle cx="35" cy="35" r="30" fill="none" stroke="rgba(255,255,255,0.2)" stroke-width="1" stroke-dasharray="2,2" />
+
+    <!-- Open Book Symbol of Wisdom -->
+    <path d="M 22 45 Q 35 41 35 32 Q 35 41 48 45 L 48 30 Q 35 26 35 20 Q 35 26 22 30 Z" fill="#ffffff" opacity="0.95" />
+    <path d="M 35 20 L 35 44" stroke="#1e3a8a" stroke-width="1.5" stroke-linecap="round" />
+
+    <!-- Torch / Flame of Enlightenment -->
+    <path d="M 35 11 Q 38 15 35 18 Q 32 15 35 11 Z" fill="url(#goldGrad)" />
+    <circle cx="35" cy="14" r="1.5" fill="#fef08a" />
+
+    <!-- Laurel Wreath Curves -->
+    <path d="M 14 36 C 14 48, 24 57, 35 58 C 46 57, 56 48, 56 36" fill="none" stroke="url(#goldGrad)" stroke-width="1.8" stroke-linecap="round" />
+
+    <!-- Tiny Stars -->
+    <polygon points="35,6 36,8 38,8 36.5,9.5 37,11.5 35,10.2 33,11.5 33.5,9.5 32,8 34,8" fill="#fbbf24" />
+  </g>
+
+  <!-- Typography: Qarabağ Universiteti & BlindGrade AZ -->
+  <g transform="translate(90, 16)">
+    <!-- University Name -->
+    <text x="0" y="20" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="800" fill="#0f172a" letter-spacing="0.5">
+      QARABAĞ UNİVERSİTETİ
+    </text>
+    <!-- Subtitle / Portal Identity -->
+    <text x="0" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="11.5" font-weight="600" fill="#2563eb" letter-spacing="0.3">
+      BlindGrade AZ <tspan fill="#64748b" font-weight="500">• Fənn və Anonim Qiymətləndirmə Portalı</tspan>
+    </text>
+  </g>
+</svg>

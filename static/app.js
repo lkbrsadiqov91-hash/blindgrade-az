@@ -18,6 +18,10 @@ class BlindGradeApp {
     this.currentSubmissionAnonCode = null;
     this.activeBlobUrl = null;
     this.inlineBlobUrl = null;
+    this.uploadMode = "single";
+    this.multiPageFiles = [];
+    this.currentCourseSectionsData = null;
+    this.activeBlackboardTab = "syllabus";
 
     this.init();
   }
@@ -527,8 +531,9 @@ class BlindGradeApp {
             <td><span class="card-badge" style="background:#e0f2fe; color:#0369a1;">${s.group_name || '-'}</span></td>
             <td><span class="card-badge badge-anon">${s.anonymous_code}</span></td>
             <td>
-              <a href="javascript:void(0)" onclick="app.openSheetViewer({ submissionId: ${s.id}, fileName: '${s.file_name}', anonymousCode: '${s.anonymous_code}', role: 'tutor' })" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem; cursor: pointer;">
+              <a href="javascript:void(0)" onclick="app.openSheetViewer({ submissionId: ${s.id}, fileName: '${s.file_name}', anonymousCode: '${s.anonymous_code}', role: 'tutor' })" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;">
                 📄 ${s.file_name}
+                ${s.page_count && s.page_count > 1 ? `<span class="page-count-badge" style="font-size:0.7rem; padding:1px 6px;">${s.page_count} səh.</span>` : ''}
               </a>
             </td>
             <td>
@@ -743,9 +748,10 @@ class BlindGradeApp {
             </div>
             <div class="card-title">${c.title}</div>
             <div style="font-size:0.8rem; color:var(--slate-600); margin: 0.5rem 0;">Müəllim: <strong>${c.teacher_name}</strong></div>
-            <div class="card-footer">
+            <div class="card-footer" style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
               <span style="font-size:0.75rem; color:var(--slate-400);">${c.exam_count} İmtahan</span>
-              <button class="btn btn-sm btn-secondary" onclick="app.openNewExamModalForCourse(${c.id})">+ İmtahan</button>
+              <button class="btn btn-sm btn-secondary" onclick="app.openCourseSectionsModal(${c.id}, '${c.code} - ${c.title}')">📖 Fənn Bölmələri</button>
+              <button class="btn btn-sm btn-primary" onclick="app.openNewExamModalForCourse(${c.id})">+ İmtahan</button>
             </div>
           </div>
         `).join("");
@@ -892,8 +898,9 @@ class BlindGradeApp {
           <td>${item.course_code} - ${item.course_title}</td>
           <td><span class="card-badge badge-${item.exam_type.toLowerCase()}">${item.exam_type}</span></td>
           <td>
-            <a href="javascript:void(0)" onclick="app.openSheetViewer({ submissionId: ${item.submission_id}, fileName: '${item.file_name}', anonymousCode: '${item.anonymous_code}', role: 'teacher' })" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem; cursor: pointer;">
+            <a href="javascript:void(0)" onclick="app.openSheetViewer({ submissionId: ${item.submission_id}, fileName: '${item.file_name}', anonymousCode: '${item.anonymous_code}', role: 'teacher' })" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem;">
               📄 ${item.anonymous_code} (${item.file_name.endsWith('.pdf') ? 'PDF' : item.file_name.split('.').pop().toUpperCase()})
+              ${item.page_count && item.page_count > 1 ? `<span class="page-count-badge" style="font-size:0.7rem; padding:1px 6px;">${item.page_count} səh.</span>` : ''}
             </a>
           </td>
           <td>
@@ -1130,6 +1137,8 @@ class BlindGradeApp {
         fetchUrl = `/api/teacher/submissions/${submissionId}/sheet`;
       } else if (submissionId && role === "tutor") {
         fetchUrl = `/api/tutor/submissions/${submissionId}/sheet`;
+      } else if (submissionId && role === "student") {
+        fetchUrl = `/api/student/submissions/${submissionId}/sheet`;
       } else if (fileName) {
         fetchUrl = `/uploads/${encodeURIComponent(fileName)}`;
       } else {
@@ -1159,6 +1168,7 @@ class BlindGradeApp {
         downloadBtn.style.display = "inline-flex";
       }
 
+      const fnLower = (fileName || "").toLowerCase();
       if (contentType.includes("pdf")) {
         bodyEl.innerHTML = `
           <iframe src="${blobUrl}#toolbar=1" style="width: 100%; height: 75vh; border: 1px solid var(--slate-200); border-radius: var(--radius-sm); background: white;"></iframe>
@@ -1167,6 +1177,23 @@ class BlindGradeApp {
         bodyEl.innerHTML = `
           <div style="max-height: 75vh; overflow: auto; width: 100%; text-align: center; padding: 1rem; background: var(--slate-100); border-radius: var(--radius-sm);">
             <img src="${blobUrl}" alt="İmtahan Vərəqi" style="max-width: 100%; height: auto; border-radius: var(--radius-sm); box-shadow: var(--shadow-md);">
+          </div>
+        `;
+      } else if (contentType.includes("officedocument") || contentType.includes("word") || contentType.includes("presentation") || fnLower.endsWith(".docx") || fnLower.endsWith(".doc") || fnLower.endsWith(".pptx") || fnLower.endsWith(".ppt")) {
+        bodyEl.innerHTML = `
+          <div style="text-align: center; padding: 3rem 1.5rem; background: var(--slate-50); border-radius: var(--radius-sm); border: 1px solid var(--slate-200); width: 100%;">
+            <div style="font-size: 3.5rem; margin-bottom: 0.75rem;">📑</div>
+            <h4 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--primary);">${this.escapeHtml(fileName || 'Fənn Sənədi')}</h4>
+            <p style="color: var(--slate-600); margin-bottom: 1.5rem; font-size: 0.88rem;">Sənəd in-app təhlükəsiz oxucu üçün hazırdır. Aşağıdakı düymə ilə sənədi dərhal aça bilərsiniz.</p>
+            <a href="${blobUrl}" download="${fileName || 'file'}" class="btn btn-primary" style="text-decoration: none; display: inline-flex; align-items: center; gap: 0.4rem;">
+              ⬇️ Sənədi Endir və Aç
+            </a>
+          </div>
+        `;
+      } else if (contentType.includes("video") || fnLower.endsWith(".mp4") || fnLower.endsWith(".webm")) {
+        bodyEl.innerHTML = `
+          <div style="width: 100%; text-align: center; background: black; border-radius: var(--radius-sm); padding: 0.5rem;">
+            <video src="${blobUrl}" controls autoplay style="max-width: 100%; max-height: 70vh; border-radius: var(--radius-sm);"></video>
           </div>
         `;
       } else {
@@ -1301,6 +1328,12 @@ class BlindGradeApp {
                     <strong>Müəllim Rəyi:</strong> ${c.midterm.feedback}
                   </div>
                 ` : ''}
+
+                ${c.midterm.is_revealed && c.midterm.has_submission ? `
+                  <button class="btn btn-sm btn-secondary" onclick="app.openSheetViewer({ submissionId: ${c.midterm.submission_id}, fileName: '${c.midterm.file_name}', role: 'student' })" style="margin-top: 0.65rem; width: 100%; display: flex; align-items: center; justify-content: center; gap: 0.35rem;">
+                    📄 İmtahan Vərəqimə Bax (${c.midterm.page_count || 1} səhifə)
+                  </button>
+                ` : ''}
               ` : `
                 <div style="color: var(--slate-400); font-size: 0.85rem; padding: 1.5rem 0;">Aralıq imtahanı qeydə alınmayıb.</div>
               `}
@@ -1338,10 +1371,49 @@ class BlindGradeApp {
                     <strong>Müəllim Rəyi:</strong> ${c.final.feedback}
                   </div>
                 ` : ''}
+
+                ${c.final.is_revealed && c.final.has_submission ? `
+                  <button class="btn btn-sm btn-secondary" onclick="app.openSheetViewer({ submissionId: ${c.final.submission_id}, fileName: '${c.final.file_name}', role: 'student' })" style="margin-top: 0.65rem; width: 100%; display: flex; align-items: center; justify-content: center; gap: 0.35rem;">
+                    📄 İmtahan Vərəqimə Bax (${c.final.page_count || 1} səhifə)
+                  </button>
+                ` : ''}
               ` : `
                 <div style="color: var(--slate-400); font-size: 0.85rem; padding: 1.5rem 0;">Yekun imtahanı qeydə alınmayıb.</div>
               `}
             </div>
+          </div>
+
+          <!-- Blackboard Sections & Attendance Bar -->
+          <div style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--slate-200);">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span style="font-weight: 700; font-size: 0.9rem; color: var(--primary);">⏱️ Qayıb Limiti və Davamiyyət:</span>
+                <span class="card-badge ${c.attendance.is_exceeded ? 'badge-final' : (c.attendance.is_warning ? 'badge-midterm' : 'badge-revealed')}">
+                  ${c.attendance.status_az}
+                </span>
+              </div>
+              <span style="font-size: 0.82rem; color: var(--slate-600);">
+                Qayıb: <strong>${c.attendance.absent_hours} saat</strong> / Limit: ${c.attendance.absence_limit_hours} saat (${c.attendance.percentage}%)
+              </span>
+            </div>
+
+            <div class="progress-track">
+              <div class="progress-fill ${c.attendance.is_exceeded ? 'critical' : (c.attendance.is_warning ? 'warning' : 'normal')}" style="width: ${Math.min(c.attendance.percentage, 100)}%;"></div>
+            </div>
+
+            ${c.attendance.is_exceeded ? `
+              <div class="attendance-alert alert-critical">
+                ⚠️ <strong>Diqqət:</strong> Bu fənn üzrə qayıb limitini (${c.attendance.absence_limit_hours} saat) aşmısınız! İmtahana buraxılmama riski mövcuddur. Tyutorunuzla əlaqə saxlayın.
+              </div>
+            ` : (c.attendance.is_warning ? `
+              <div class="attendance-alert alert-warning">
+                ⚠️ <strong>Xəbərdarlıq:</strong> Qayıb limitinə yaxınlaşırsınız (${c.attendance.percentage}%). Dərslərdə mütəmadi iştirak etməyiniz vacibdir.
+              </div>
+            ` : '')}
+
+            <button class="btn btn-sm btn-primary" onclick="app.openCourseSectionsModal(${c.course_id}, '${c.course_code} - ${c.course_title}')" style="margin-top: 0.85rem; width: 100%;">
+              📖 Fənn Materialları və Bölmələri (Sillabus, Dərslər, Tapşırıqlar)
+            </button>
           </div>
         </div>
       `).join("");
@@ -1357,6 +1429,21 @@ class BlindGradeApp {
     const select = document.getElementById("uploadStudentSelect");
     select.innerHTML = "<option>Yüklənir...</option>";
 
+    this.switchUploadMode("single");
+    // Clear any previous multi-page builder files
+    if (this.multiPageFiles) {
+      this.multiPageFiles.forEach(item => { if (item.url) URL.revokeObjectURL(item.url); });
+    }
+    this.multiPageFiles = [];
+    this.renderPageBuilderList();
+
+    const fileInput = document.getElementById("uploadFileInput");
+    if (fileInput) fileInput.value = "";
+    const multiInput = document.getElementById("uploadMultiImagesInput");
+    if (multiInput) multiInput.value = "";
+    const notesInput = document.getElementById("uploadNotes");
+    if (notesInput) notesInput.value = "";
+
     try {
       const res = await this.fetchWithAuth("/api/students-list");
       const students = await res.json();
@@ -1370,18 +1457,132 @@ class BlindGradeApp {
     }
   }
 
+  switchUploadMode(mode) {
+    this.uploadMode = mode;
+    const btnSingle = document.getElementById("btnModeSingle");
+    const btnMulti = document.getElementById("btnModeMulti");
+    const singleSec = document.getElementById("singleFileUploadSection");
+    const multiSec = document.getElementById("multiPageUploadSection");
+
+    if (mode === "multi") {
+      btnSingle.classList.remove("active");
+      btnMulti.classList.add("active");
+      singleSec.style.display = "none";
+      multiSec.style.display = "block";
+    } else {
+      btnSingle.classList.add("active");
+      btnMulti.classList.remove("active");
+      singleSec.style.display = "block";
+      multiSec.style.display = "none";
+    }
+  }
+
+  handleMultiImagesSelected(event) {
+    const files = Array.from(event.target.files || []);
+    if (files.length === 0) return;
+
+    for (const f of files) {
+      const url = URL.createObjectURL(f);
+      this.multiPageFiles.push({
+        id: Math.random().toString(36).substring(2, 9),
+        file: f,
+        name: f.name,
+        size: (f.size / 1024).toFixed(1) + " KB",
+        url: url
+      });
+    }
+
+    this.renderPageBuilderList();
+  }
+
+  renderPageBuilderList() {
+    const container = document.getElementById("pageBuilderListContainer");
+    const badge = document.getElementById("multiPageCountBadge");
+    if (!container) return;
+
+    const count = this.multiPageFiles ? this.multiPageFiles.length : 0;
+    if (badge) {
+      badge.textContent = `${count} səhifə seçilib${count > 6 ? ' (əlavə vərəqlərlə)' : ''}`;
+    }
+
+    if (count === 0) {
+      container.innerHTML = `
+        <div style="text-align: center; padding: 1.5rem; color: var(--slate-400); font-size: 0.82rem;">
+          Hələ heç bir səhifə şəkli seçilməyib. Yuxarıdan çoxsaylı şəkil seçin.
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = this.multiPageFiles.map((item, idx) => `
+      <div class="page-builder-item">
+        <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <img src="${item.url}" class="page-thumb-preview" alt="Səhifə ${idx + 1}">
+          <div>
+            <div style="font-weight: 700; font-size: 0.85rem; color: var(--primary);">
+              Səhifə ${idx + 1} ${idx >= 6 ? '<span style="font-size:0.7rem; color:var(--accent); font-weight:normal;">(Əlavə vərəq)</span>' : ''}
+            </div>
+            <div style="font-size: 0.74rem; color: var(--slate-500); word-break: break-all;">
+              ${this.escapeHtml(item.name)} (${item.size})
+            </div>
+          </div>
+        </div>
+        <div class="page-order-btns">
+          <button type="button" class="btn-order" onclick="app.movePage(${idx}, -1)" ${idx === 0 ? 'disabled' : ''} title="Yuxarı qaldır">⬆️</button>
+          <button type="button" class="btn-order" onclick="app.movePage(${idx}, 1)" ${idx === count - 1 ? 'disabled' : ''} title="Aşağı endir">⬇️</button>
+          <button type="button" class="btn-order" onclick="app.removePage(${idx})" title="Sil" style="color: var(--danger);">❌</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  movePage(index, direction) {
+    const targetIdx = index + direction;
+    if (targetIdx < 0 || targetIdx >= this.multiPageFiles.length) return;
+    const temp = this.multiPageFiles[index];
+    this.multiPageFiles[index] = this.multiPageFiles[targetIdx];
+    this.multiPageFiles[targetIdx] = temp;
+    this.renderPageBuilderList();
+  }
+
+  removePage(index) {
+    const removed = this.multiPageFiles.splice(index, 1);
+    if (removed[0] && removed[0].url) {
+      URL.revokeObjectURL(removed[0].url);
+    }
+    this.renderPageBuilderList();
+  }
+
   async handleUploadSubmission(event) {
     event.preventDefault();
     const examId = document.getElementById("uploadExamId").value;
     const studentId = document.getElementById("uploadStudentSelect").value;
     const notes = document.getElementById("uploadNotes").value;
-    const fileInput = document.getElementById("uploadFileInput");
 
     const formData = new FormData();
     formData.append("student_id", studentId);
     formData.append("preview_notes", notes);
-    if (fileInput.files.length > 0) {
-      formData.append("file", fileInput.files[0]);
+
+    if (this.uploadMode === "multi") {
+      if (this.multiPageFiles.length === 0) {
+        this.showToast("Zəhmət olmasa ən azı 1 səhifə şəkli seçin.", "warning");
+        return;
+      }
+      for (const item of this.multiPageFiles) {
+        formData.append("files", item.file);
+      }
+      formData.append("page_count", this.multiPageFiles.length);
+    } else {
+      const fileInput = document.getElementById("uploadFileInput");
+      if (fileInput.files.length > 0) {
+        formData.append("file", fileInput.files[0]);
+      }
+    }
+
+    const submitBtn = document.getElementById("btnSubmitUploadSheet");
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Birləşdirilir və Yüklənir...";
     }
 
     try {
@@ -1397,12 +1598,423 @@ class BlindGradeApp {
       if (res.ok) {
         this.showToast(data.message, "success");
         this.closeModal("uploadSheetModal");
+        if (this.multiPageFiles) {
+          this.multiPageFiles.forEach(item => { if (item.url) URL.revokeObjectURL(item.url); });
+          this.multiPageFiles = [];
+        }
         this.selectExamForTutor(examId);
       } else {
         this.showToast(data.detail || "Xəta baş verdi.", "error");
       }
     } catch {
       this.showToast("Fayl yüklənərkən xəta baş verdi.", "error");
+    } finally {
+      if (submitBtn) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Yüklə və Anonimləşdir";
+      }
+    }
+  }
+
+  // ---------------- BLACKBOARD SUBJECT SECTIONS & ATTENDANCE ----------------
+  async openCourseSectionsModal(courseId, courseTitle, defaultTab = "syllabus") {
+    const modal = document.getElementById("courseSectionsModal");
+    const titleEl = document.getElementById("courseSectionsModalTitle");
+    const subEl = document.getElementById("courseSectionsModalSub");
+    const btnAdd = document.getElementById("btnAddMaterialBtn");
+
+    titleEl.textContent = courseTitle || "Fənn Bölmələri";
+    subEl.textContent = "Sillabus, Dərslər, Tapşırıqlar və Qayıb Limiti";
+
+    // Show add material button only for tutor or teacher
+    if (this.currentUser && (this.currentUser.role === "tutor" || this.currentUser.role === "teacher")) {
+      btnAdd.style.display = "inline-flex";
+    } else {
+      btnAdd.style.display = "none";
+    }
+
+    modal.classList.add("active");
+    this.currentCourseSectionsId = courseId;
+    this.currentCourseSectionsTitle = courseTitle;
+
+    try {
+      const res = await this.fetchWithAuth(`/api/courses/${courseId}/sections`);
+      if (!res.ok) {
+        this.showToast("Fənn məlumatlarını yükləmək mümkün olmadı.", "error");
+        return;
+      }
+      this.currentCourseSectionsData = await res.json();
+      this.switchBlackboardTab(defaultTab);
+    } catch {
+      this.showToast("Xəta baş verdi.", "error");
+    }
+  }
+
+  switchBlackboardTab(tabName) {
+    this.activeBlackboardTab = tabName;
+    const tabs = ["syllabus", "lessons", "assignments", "attendance"];
+    tabs.forEach(t => {
+      const tabBtn = document.getElementById(`bbTab${t.charAt(0).toUpperCase() + t.slice(1)}`);
+      const panel = document.getElementById(`bbSection${t.charAt(0).toUpperCase() + t.slice(1)}`);
+      if (tabBtn) {
+        if (t === tabName) tabBtn.classList.add("active");
+        else tabBtn.classList.remove("active");
+      }
+      if (panel) {
+        panel.style.display = (t === tabName) ? "block" : "none";
+      }
+    });
+
+    this.renderBlackboardSections();
+  }
+
+  renderBlackboardSections() {
+    if (!this.currentCourseSectionsData) return;
+    const data = this.currentCourseSectionsData;
+
+    const renderMaterialItem = (m) => {
+      let icon = "📄";
+      let typeClass = "type-pdf";
+      let typeLabel = "PDF";
+
+      if (m.material_type === "image") { icon = "🖼️"; typeClass = "type-image"; typeLabel = "Şəkil"; }
+      else if (m.material_type === "word") { icon = "📝"; typeClass = "type-word"; typeLabel = "Word"; }
+      else if (m.material_type === "powerpoint") { icon = "📊"; typeClass = "type-powerpoint"; typeLabel = "PPT"; }
+      else if (m.material_type === "video") { icon = "🎬"; typeClass = "type-video"; typeLabel = "Video"; }
+      else if (m.material_type === "link") { icon = "🔗"; typeClass = "type-link"; typeLabel = "Keçid"; }
+
+      const isLink = Boolean(m.link_url);
+      const isTeacherOrTutor = this.currentUser && (this.currentUser.role === "tutor" || this.currentUser.role === "teacher");
+
+      return `
+        <div class="material-card">
+          <div style="display: flex; align-items: flex-start; gap: 0.85rem;">
+            <div style="font-size: 1.75rem;">${icon}</div>
+            <div>
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                <strong style="font-size: 0.95rem; color: var(--primary);">${this.escapeHtml(m.title)}</strong>
+                <span class="material-type-pill ${typeClass}">${typeLabel}</span>
+              </div>
+              ${m.description ? `<p style="font-size: 0.82rem; color: var(--slate-600); margin: 0.25rem 0 0.4rem;">${this.escapeHtml(m.description)}</p>` : ''}
+              <div style="font-size: 0.74rem; color: var(--slate-400);">Tarix: ${m.created_at ? m.created_at.split(' ')[0] : '2026'}</div>
+            </div>
+          </div>
+          <div style="display: flex; gap: 0.4rem; align-items: center;">
+            ${isLink ? `
+              <a href="${m.link_url}" target="_blank" class="btn btn-sm btn-secondary" style="text-decoration: none;">
+                🌐 Keçidə Bax
+              </a>
+            ` : (m.file_name ? `
+              <button class="btn btn-sm btn-primary" onclick="app.openSheetViewer({ fileName: '${m.file_name}', anonymousCode: null, role: 'student' })">
+                👁️ In-App Baxış
+              </button>
+            ` : '')}
+            ${isTeacherOrTutor ? `
+              <button class="btn btn-sm btn-secondary" onclick="app.deleteMaterial(${m.id})" title="Sil" style="color: var(--danger);">
+                🗑️
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    };
+
+    // 1. Syllabus
+    const sylList = document.getElementById("bbSyllabusList");
+    if (sylList) {
+      if (!data.syllabus || data.syllabus.length === 0) {
+        sylList.innerHTML = `<div style="text-align: center; padding: 2rem; color: var(--slate-400);">Bu fənn üçün hələ sillabus yerləşdirilməyib.</div>`;
+      } else {
+        sylList.innerHTML = data.syllabus.map(renderMaterialItem).join("");
+      }
+    }
+
+    // 2. Lessons
+    const lesList = document.getElementById("bbLessonsList");
+    if (lesList) {
+      if (!data.lessons || data.lessons.length === 0) {
+        lesList.innerHTML = `<div style="text-align: center; padding: 2rem; color: var(--slate-400);">Bu fənn üçün hələ dərs materialı yerləşdirilməyib.</div>`;
+      } else {
+        lesList.innerHTML = data.lessons.map(renderMaterialItem).join("");
+      }
+    }
+
+    // 3. Assignments
+    const assList = document.getElementById("bbAssignmentsList");
+    if (assList) {
+      if (!data.assignments || data.assignments.length === 0) {
+        assList.innerHTML = `<div style="text-align: center; padding: 2rem; color: var(--slate-400);">Bu fənn üçün hələ tapşırıq və laboratoriya işi əlavə edilməyib.</div>`;
+      } else {
+        assList.innerHTML = data.assignments.map(renderMaterialItem).join("");
+      }
+    }
+
+    // 4. Attendance
+    const attContainer = document.getElementById("bbAttendanceContainer");
+    if (attContainer) {
+      const records = data.attendance || [];
+      const isTeacherOrTutor = this.currentUser && (this.currentUser.role === "tutor" || this.currentUser.role === "teacher");
+
+      if (this.currentUser && this.currentUser.role === "student") {
+        const myAtt = records[0] || {
+          total_hours: 60,
+          absence_limit_hours: 15,
+          absent_hours: 0,
+          percentage: 0.0,
+          status_az: "Normal Davamiyyət",
+          is_warning: false,
+          is_exceeded: false,
+          notes: "Qayıb yoxdur"
+        };
+
+        attContainer.innerHTML = `
+          <div class="attendance-box">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+              <div>
+                <h4 style="font-size: 1.05rem; font-weight: 700;">Şəxsi Davamiyyət Vəziyyətiniz</h4>
+                <p style="font-size: 0.8rem; color: var(--slate-600);">${this.escapeHtml(data.course.title)} (${data.course.code})</p>
+              </div>
+              <span class="card-badge ${myAtt.is_exceeded ? 'badge-final' : (myAtt.is_warning ? 'badge-midterm' : 'badge-revealed')}">
+                ${myAtt.status_az}
+              </span>
+            </div>
+
+            <div class="progress-track">
+              <div class="progress-fill ${myAtt.is_exceeded ? 'critical' : (myAtt.is_warning ? 'warning' : 'normal')}" style="width: ${Math.min(myAtt.percentage, 100)}%;"></div>
+            </div>
+
+            <div style="display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--slate-700); margin-top: 0.4rem;">
+              <span>Cari Qayıb: <strong>${myAtt.absent_hours} saat</strong></span>
+              <span>Qayıb Limiti: <strong>${myAtt.absence_limit_hours} saat</strong></span>
+              <span>Ümumi Saat: <strong>${myAtt.total_hours} saat</strong></span>
+              <span>İstifadə: <strong>${myAtt.percentage}%</strong></span>
+            </div>
+
+            ${myAtt.is_exceeded ? `
+              <div class="attendance-alert alert-critical">
+                ⚠️ <strong>Diqqət:</strong> Siz bu fənn üzrə qayıb limitini aşmısınız! Universitet qaydalarına görə imtahana buraxılmama təhlükəsi mövcuddur. Tyutorla əlaqə saxlayın.
+              </div>
+            ` : (myAtt.is_warning ? `
+              <div class="attendance-alert alert-warning">
+                ⚠️ <strong>Xəbərdarlıq:</strong> Qayıb limitinə yaxınlaşırsınız (${myAtt.percentage}%). Qalan dərslərdə mütləq iştirak etməyiniz tələb olunur.
+              </div>
+            ` : `
+              <div style="background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; padding: 0.75rem 1rem; border-radius: var(--radius-sm); font-size: 0.84rem; margin-top: 0.75rem;">
+                ✅ Davamiyyətiniz normal hədd daxilindədir.
+              </div>
+            `)}
+          </div>
+        `;
+      } else {
+        // Teacher / Tutor view of all students attendance
+        attContainer.innerHTML = `
+          <div style="background: white; border-radius: var(--radius-md); border: 1px solid var(--slate-200); padding: 1rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+              <div>
+                <h4 style="font-size: 1rem; font-weight: 700;">Tələbələrin Davamiyyət Jurnalı</h4>
+                <p style="font-size: 0.78rem; color: var(--slate-600);">Qrup tələbələri üzrə qayıb saatlarının qeydiyyatı və limit nəzarəti</p>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="portal-table">
+                <thead>
+                  <tr>
+                    <th>Tələbə</th>
+                    <th>E-poçt</th>
+                    <th>Qrup</th>
+                    <th>Qayıb Saatı</th>
+                    <th>Limit</th>
+                    <th>Status</th>
+                    <th>Əməliyyat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${records.length === 0 ? `<tr><td colspan="7" style="text-align:center; padding:1.5rem; color:var(--slate-400);">Bu fənn üzrə hələ qeydiyyat yoxdur.</td></tr>` : records.map(r => `
+                    <tr>
+                      <td><strong>${r.student_name}</strong></td>
+                      <td style="font-family: monospace; font-size:0.8rem;">${r.student_email}</td>
+                      <td>${r.group_name || '-'}</td>
+                      <td>
+                        <strong style="color: ${r.is_exceeded ? 'var(--danger)' : (r.is_warning ? 'var(--warning)' : 'inherit')}; font-size:1rem;">
+                          ${r.absent_hours} saat
+                        </strong>
+                      </td>
+                      <td>${r.absence_limit_hours} saat (${r.percentage}%)</td>
+                      <td>
+                        <span class="card-badge ${r.is_exceeded ? 'badge-final' : (r.is_warning ? 'badge-midterm' : 'badge-revealed')}">
+                          ${r.status_az}
+                        </span>
+                      </td>
+                      <td>
+                        <button class="btn btn-sm btn-secondary" onclick="app.openUpdateAttendanceModal(${r.student_id}, '${r.student_name}', ${r.absent_hours}, ${r.total_hours}, ${r.absence_limit_hours}, '${encodeURIComponent(r.notes || '')}')">
+                          ✏️ Qayıb Qeyd Et
+                        </button>
+                      </td>
+                    </tr>
+                  `).join("")}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }
+    }
+  }
+
+  openAddMaterialModal() {
+    if (!this.currentCourseSectionsId) return;
+    document.getElementById("matCourseId").value = this.currentCourseSectionsId;
+    document.getElementById("matSectionSelect").value = this.activeBlackboardTab === "attendance" ? "syllabus" : this.activeBlackboardTab;
+    document.getElementById("matTitle").value = "";
+    document.getElementById("matDescription").value = "";
+    document.getElementById("matTypeSelect").value = "pdf";
+    document.getElementById("matFileInput").value = "";
+    document.getElementById("matLinkUrl").value = "";
+    this.handleMaterialTypeChange();
+
+    document.getElementById("addMaterialModal").classList.add("active");
+  }
+
+  handleMaterialTypeChange() {
+    const type = document.getElementById("matTypeSelect").value;
+    const fileGroup = document.getElementById("matFileInputGroup");
+    const linkGroup = document.getElementById("matLinkInputGroup");
+
+    if (type === "link" || type === "video") {
+      fileGroup.style.display = "block";
+      linkGroup.style.display = "block";
+    } else {
+      fileGroup.style.display = "block";
+      linkGroup.style.display = "none";
+    }
+  }
+
+  async handleSaveMaterial(event) {
+    event.preventDefault();
+    const courseId = document.getElementById("matCourseId").value;
+    const section = document.getElementById("matSectionSelect").value;
+    const title = document.getElementById("matTitle").value.trim();
+    const description = document.getElementById("matDescription").value.trim();
+    const material_type = document.getElementById("matTypeSelect").value;
+    const link_url = document.getElementById("matLinkUrl").value.trim();
+    const fileInput = document.getElementById("matFileInput");
+
+    const formData = new FormData();
+    formData.append("section", section);
+    formData.append("title", title);
+    formData.append("description", description);
+    formData.append("material_type", material_type);
+    if (link_url) formData.append("link_url", link_url);
+    if (fileInput.files.length > 0) formData.append("file", fileInput.files[0]);
+
+    try {
+      const res = await fetch(`/api/courses/${courseId}/materials`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${this.token}`
+        },
+        body: formData
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.closeModal("addMaterialModal");
+        this.openCourseSectionsModal(courseId, this.currentCourseSectionsTitle, section);
+      } else {
+        this.showToast(data.detail || "Xəta baş verdi.", "error");
+      }
+    } catch {
+      this.showToast("Material əlavə edilərkən xəta baş verdi.", "error");
+    }
+  }
+
+  async deleteMaterial(materialId) {
+    if (!confirm("Bu materialı silmək istədiyinizə əminsiniz?")) return;
+    try {
+      const res = await this.fetchWithAuth(`/api/materials/${materialId}`, { method: "DELETE" });
+      if (res.ok) {
+        this.showToast("Material uğurla silindi.", "success");
+        if (this.currentCourseSectionsId) {
+          this.openCourseSectionsModal(this.currentCourseSectionsId, this.currentCourseSectionsTitle, this.activeBlackboardTab);
+        }
+      }
+    } catch {
+      this.showToast("Material silinərkən xəta baş verdi.", "error");
+    }
+  }
+
+  openUpdateAttendanceModal(studentId, studentName, absentHours, totalHours, limitHours, notesEncoded) {
+    document.getElementById("attCourseId").value = this.currentCourseSectionsId;
+    document.getElementById("attStudentId").value = studentId;
+    document.getElementById("attModalStudentName").textContent = `Tələbə: ${studentName}`;
+    document.getElementById("attAbsentHours").value = absentHours;
+    document.getElementById("attTotalHours").value = totalHours || 60;
+    document.getElementById("attLimitHours").value = limitHours || 15;
+    document.getElementById("attNotes").value = decodeURIComponent(notesEncoded || "");
+
+    this.previewAttendanceStatus();
+    document.getElementById("updateAttendanceModal").classList.add("active");
+  }
+
+  previewAttendanceStatus() {
+    const absent = parseInt(document.getElementById("attAbsentHours").value, 10) || 0;
+    const limit = parseInt(document.getElementById("attLimitHours").value, 10) || 15;
+    const box = document.getElementById("attStatusPreviewBox");
+    if (!box) return;
+
+    const pct = ((absent / limit) * 100).toFixed(1);
+    if (absent >= limit) {
+      box.style.background = "var(--danger-bg)";
+      box.style.border = "1px solid #fca5a5";
+      box.style.color = "#991b1b";
+      box.innerHTML = `⚠️ <strong>Kritik Hədd:</strong> Qayıb limiti aşılıb (${absent}/${limit} saat - ${pct}%). Sistem avtomatik olaraq tələbəyə rəsmi bildiriş göndərəcək!`;
+    } else if (absent >= 0.75 * limit) {
+      box.style.background = "var(--warning-bg)";
+      box.style.border = "1px solid #fde68a";
+      box.style.color = "#92400e";
+      box.innerHTML = `⚠️ <strong>Xəbərdarlıq Həddi:</strong> Qayıb limitinə yaxınlaşır (${absent}/${limit} saat - ${pct}%). Sistem xəbərdarlıq bildirişi göndərəcək.`;
+    } else {
+      box.style.background = "#f0fdf4";
+      box.style.border = "1px solid #bbf7d0";
+      box.style.color = "#166534";
+      box.innerHTML = `✅ <strong>Normal Davamiyyət:</strong> Limit daxilindədir (${absent}/${limit} saat - ${pct}%).`;
+    }
+  }
+
+  async handleSaveAttendance(event) {
+    event.preventDefault();
+    const courseId = document.getElementById("attCourseId").value;
+    const studentId = parseInt(document.getElementById("attStudentId").value, 10);
+    const absentHours = parseInt(document.getElementById("attAbsentHours").value, 10);
+    const totalHours = parseInt(document.getElementById("attTotalHours").value, 10);
+    const limitHours = parseInt(document.getElementById("attLimitHours").value, 10);
+    const notes = document.getElementById("attNotes").value.trim();
+
+    try {
+      const res = await this.fetchWithAuth(`/api/courses/${courseId}/attendance`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          student_id: studentId,
+          absent_hours: absentHours,
+          total_hours: totalHours,
+          absence_limit_hours: limitHours,
+          notes: notes
+        })
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.closeModal("updateAttendanceModal");
+        this.openCourseSectionsModal(courseId, this.currentCourseSectionsTitle, "attendance");
+      } else {
+        this.showToast(data.detail || "Xəta baş verdi.", "error");
+      }
+    } catch {
+      this.showToast("Davamiyyət yenilənərkən xəta baş verdi.", "error");
     }
   }
 
