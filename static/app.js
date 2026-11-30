@@ -1,5 +1,5 @@
 /**
- * BlindGrade AZ - Universitet Anonim Rubrik Qiymətləndirmə Portalı
+ * BlindGrade AZ - Universitet Anonim Rubrik Qiymətləndirmə və Qrup Tədris Portalı
  * Əsas Frontend Tətbiqi (SPA)
  */
 
@@ -7,8 +7,10 @@ class BlindGradeApp {
   constructor() {
     this.token = localStorage.getItem("blindgrade_token") || null;
     this.currentUser = null;
+    this.mustChangePassword = false;
     this.deferredPrompt = null;
     this.selectedExamId = null;
+    this.selectedGroupId = null;
     this.currentRubricCriteria = [];
     this.currentSubmissionPreviewUrl = null;
 
@@ -87,8 +89,16 @@ class BlindGradeApp {
       if (!res.ok) return false;
       const data = await res.json();
       this.currentUser = data.user;
+      this.mustChangePassword = data.must_change_password || false;
+
       this.renderHeader();
-      this.activateCabinet(this.currentUser.role);
+
+      if (this.mustChangePassword) {
+        this.openFirstLoginModal();
+      } else {
+        this.activateCabinet(this.currentUser.role);
+      }
+
       this.loadNotifications();
       return true;
     } catch {
@@ -108,6 +118,7 @@ class BlindGradeApp {
           <span class="role-pill role-${acc.role} demo-card-role">${acc.role_title_az}</span>
           <div class="demo-card-name">${acc.name}</div>
           <div class="demo-card-email">${acc.email}</div>
+          <div style="font-size: 0.75rem; color: #0284c7; font-weight: 600; margin-top: 0.2rem;">Şifrə: ${acc.password}</div>
           <div class="demo-card-desc">${acc.description_az}</div>
           <button type="button" class="btn btn-sm btn-primary" style="margin-top: 0.6rem; width: 100%;">
             ⚡ 1-Kliklə Giriş
@@ -166,13 +177,56 @@ class BlindGradeApp {
       this.token = data.token;
       localStorage.setItem("blindgrade_token", this.token);
       this.currentUser = data.user;
-      this.showToast(`Xoş gəlmisiniz, ${data.user.full_name}!`, "success");
+      this.mustChangePassword = data.must_change_password || false;
 
       this.renderHeader();
-      this.activateCabinet(data.user.role);
       this.loadNotifications();
+
+      if (this.mustChangePassword) {
+        this.showToast("İlk girişiniz qeydə alındı. Zəhmət olmasa yeni şəxsi şifrənizi təyin edin.", "info");
+        this.openFirstLoginModal();
+      } else {
+        this.showToast(`Xoş gəlmisiniz, ${data.user.full_name}!`, "success");
+        this.activateCabinet(data.user.role);
+      }
     } catch (err) {
       this.showToast("Serverlə əlaqə qurularkən xəta baş verdi.", "error");
+    }
+  }
+
+  openFirstLoginModal() {
+    document.getElementById("firstLoginPasswordModal").classList.add("active");
+  }
+
+  async handleChangeInitialPassword(event) {
+    event.preventDefault();
+    const new_password = document.getElementById("newPasswordInput").value;
+    const confirm_password = document.getElementById("confirmPasswordInput").value;
+
+    if (new_password !== confirm_password) {
+      this.showToast("Daxil edilən şifrələr eyni deyil.", "error");
+      return;
+    }
+
+    try {
+      const res = await this.fetchWithAuth("/api/auth/change-initial-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ new_password, confirm_password })
+      });
+
+      const data = await res.json();
+      if (res.ok) {
+        this.mustChangePassword = false;
+        this.currentUser = data.user;
+        document.getElementById("firstLoginPasswordModal").classList.remove("active");
+        this.showToast(data.message, "success");
+        this.activateCabinet(this.currentUser.role);
+      } else {
+        this.showToast(data.detail || "Şifrə dəyişdirilə bilmədi.", "error");
+      }
+    } catch {
+      this.showToast("Xəta baş verdi.", "error");
     }
   }
 
@@ -213,6 +267,7 @@ class BlindGradeApp {
   logout() {
     this.token = null;
     this.currentUser = null;
+    this.mustChangePassword = false;
     localStorage.removeItem("blindgrade_token");
     this.showAuthView();
     this.showToast("Sistemdən çıxış edildi.", "info");
@@ -247,6 +302,11 @@ class BlindGradeApp {
   }
 
   activateCabinet(role) {
+    if (this.mustChangePassword) {
+      this.openFirstLoginModal();
+      return;
+    }
+
     document.getElementById("tutorCabinet").style.display = (role === "tutor") ? "block" : "none";
     document.getElementById("teacherCabinet").style.display = (role === "teacher") ? "block" : "none";
     document.getElementById("studentCabinet").style.display = (role === "student") ? "block" : "none";
@@ -323,7 +383,28 @@ class BlindGradeApp {
     } catch {}
   }
 
-  // ---------------- TYUTOR DASHBOARD & WORKFLOW ----------------
+  // ---------------- TYUTOR SUB-TABS & WORKFLOW ----------------
+  switchTutorTab(tab) {
+    const examsTabBtn = document.getElementById("tabTutorExamsBtn");
+    const groupsTabBtn = document.getElementById("tabTutorGroupsBtn");
+    const examsSubView = document.getElementById("tutorExamsSubView");
+    const groupsSubView = document.getElementById("tutorGroupsSubView");
+
+    if (tab === "exams") {
+      examsTabBtn.classList.add("active");
+      groupsTabBtn.classList.remove("active");
+      examsSubView.style.display = "block";
+      groupsSubView.style.display = "none";
+      this.loadTutorDashboard();
+    } else {
+      examsTabBtn.classList.remove("active");
+      groupsTabBtn.classList.add("active");
+      examsSubView.style.display = "none";
+      groupsSubView.style.display = "block";
+      this.loadTutorGroups();
+    }
+  }
+
   async loadTutorDashboard() {
     try {
       const [coursesRes, examsRes] = await Promise.all([
@@ -371,7 +452,7 @@ class BlindGradeApp {
           </span>
         </div>
         <div class="card-title">${e.title}</div>
-        <div class="card-course">${e.course_code} - ${e.course_title}</div>
+        <div class="card-course">${e.course_code} - ${e.course_title} ${e.group_name ? `(${e.group_name})` : ''}</div>
         <div style="font-size: 0.82rem; color: var(--slate-600); margin-bottom: 0.85rem;">
           <div>Müəllim: <strong>${e.teacher_name}</strong></div>
           <div>Vərəq Sayı: <strong>${e.submission_count || 0}</strong> (Yoxlanılıb: ${e.graded_count || 0})</div>
@@ -394,10 +475,9 @@ class BlindGradeApp {
       const submissions = data.submissions;
 
       document.getElementById("tutorExamDetailPanel").style.display = "block";
-      document.getElementById("tutorSelectedExamTitle").textContent = `${exam.course_code} - ${exam.title} (${exam.exam_type})`;
+      document.getElementById("tutorSelectedExamTitle").textContent = `${exam.course_code} - ${exam.title} (${exam.exam_type}) ${exam.group_name ? `- ${exam.group_name}` : ''}`;
       document.getElementById("tutorSelectedExamSub").textContent = `Status: ${exam.status_label_az} | Maksimal Bal: ${exam.max_score} | Yüklənmiş Vərəq: ${submissions.length}`;
 
-      // Render Action Buttons
       const actionsEl = document.getElementById("tutorExamActionBtns");
       let actionButtons = `
         <button class="btn btn-sm btn-primary" onclick="app.openUploadSheetModal(${exam.id})">
@@ -431,15 +511,15 @@ class BlindGradeApp {
 
       actionsEl.innerHTML = actionButtons;
 
-      // Render Submissions Table
       const tbody = document.getElementById("tutorSubmissionsTableBody");
       if (submissions.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align: center; padding: 2rem; color: var(--slate-400);">Bu imtahan üçün hələ vərəq yüklənməyib. "+ Vərəq Yüklə" düyməsindən istifadə edin.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 2rem; color: var(--slate-400);">Bu imtahan üçün hələ vərəq yüklənməyib. "+ Vərəq Yüklə" düyməsindən istifadə edin.</td></tr>`;
       } else {
         tbody.innerHTML = submissions.map(s => `
           <tr>
             <td><strong>${s.student_name}</strong></td>
             <td style="font-family: monospace; font-size: 0.8rem;">${s.student_email}</td>
+            <td><span class="card-badge" style="background:#e0f2fe; color:#0369a1;">${s.group_name || '-'}</span></td>
             <td><span class="card-badge badge-anon">${s.anonymous_code}</span></td>
             <td>
               <a href="/uploads/${s.file_name}" target="_blank" style="color: var(--accent); text-decoration: underline; font-size: 0.82rem;">
@@ -465,7 +545,6 @@ class BlindGradeApp {
         `).join("");
       }
 
-      // If already revealed, auto-load analytics
       if (exam.status === "revealed_and_distributed") {
         this.loadBiasAnalytics(exam.id);
       } else {
@@ -590,6 +669,204 @@ class BlindGradeApp {
     }
   }
 
+  // ---------------- GROUPS & PROVISIONING (TYUTOR) ----------------
+  async loadTutorGroups() {
+    try {
+      const res = await this.fetchWithAuth("/api/groups");
+      const groups = await res.json();
+      const grid = document.getElementById("tutorGroupsListGrid");
+
+      if (groups.length === 0) {
+        grid.innerHTML = `<div style="grid-column:1/-1; padding:1.5rem; text-align:center; color:var(--slate-400);">Hələ heç bir qrup yaradılmayıb. "+ Yeni Qrup" düyməsindən istifadə edin.</div>`;
+        return;
+      }
+
+      grid.innerHTML = groups.map(g => `
+        <div class="card" style="cursor: pointer; ${this.selectedGroupId === g.id ? 'border: 2px solid var(--primary); background: #f8fafc;' : ''}" onclick="app.selectGroup(${g.id})">
+          <div class="card-top">
+            <span class="card-badge" style="background: #e0e7ff; color: #3730a3; font-weight: 700;">${g.name}</span>
+            <span style="font-size: 0.75rem; color: var(--slate-400);">${g.student_count} tələbə</span>
+          </div>
+          <div class="card-title">${g.faculty}</div>
+          <div style="font-size: 0.82rem; color: var(--slate-600); margin-top: 0.5rem;">
+            <div>Fənn sayı: <strong>${g.course_count}</strong></div>
+          </div>
+          <div class="card-footer">
+            <button class="btn btn-sm btn-primary" onclick="event.stopPropagation(); app.selectGroup(${g.id})">
+              Qrupa Bax və İdarə Et ➔
+            </button>
+          </div>
+        </div>
+      `).join("");
+
+      if (!this.selectedGroupId && groups.length > 0) {
+        this.selectGroup(groups[0].id);
+      }
+    } catch (e) {
+      this.showToast("Qrupları yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  async selectGroup(groupId) {
+    this.selectedGroupId = groupId;
+    try {
+      const [studentsRes, coursesRes, groupRes] = await Promise.all([
+        this.fetchWithAuth(`/api/groups/${groupId}/students`),
+        this.fetchWithAuth(`/api/courses?group_id=${groupId}`),
+        this.fetchWithAuth(`/api/groups`)
+      ]);
+
+      const studentsData = await studentsRes.json();
+      const courses = await coursesRes.json();
+      const groups = await groupRes.json();
+      const currentGroup = groups.find(g => g.id === groupId) || { name: `Qrup #${groupId}`, faculty: "" };
+
+      document.getElementById("selectedGroupPane").style.display = "block";
+      document.getElementById("selectedGroupNameTitle").textContent = `${currentGroup.name} - Tədris Planı və Tələbələri`;
+      document.getElementById("selectedGroupFacultySub").textContent = `Fakültə: ${currentGroup.faculty} | Cəmi Fənn: ${courses.length} | Tələbə: ${studentsData.total_count}`;
+
+      // Render courses
+      const coursesGrid = document.getElementById("selectedGroupCoursesGrid");
+      if (courses.length === 0) {
+        coursesGrid.innerHTML = `<div style="grid-column:1/-1; padding:1.5rem; text-align:center; color:var(--slate-400); background:white; border-radius:var(--radius-sm);">Bu qrupa hələ fənn əlavə edilməyib. "+ Bu Qrupa Fənn Əlavə Et" düyməsindən istifadə edin.</div>`;
+      } else {
+        coursesGrid.innerHTML = courses.map(c => `
+          <div class="card">
+            <div class="card-top">
+              <span class="card-badge" style="background:#e0f2fe; color:#0369a1; font-weight:700;">${c.code}</span>
+              <span class="card-badge badge-revealed">${c.semester}</span>
+            </div>
+            <div class="card-title">${c.title}</div>
+            <div style="font-size:0.8rem; color:var(--slate-600); margin: 0.5rem 0;">Müəllim: <strong>${c.teacher_name}</strong></div>
+            <div class="card-footer">
+              <span style="font-size:0.75rem; color:var(--slate-400);">${c.exam_count} İmtahan</span>
+              <button class="btn btn-sm btn-secondary" onclick="app.openNewExamModalForCourse(${c.id})">+ İmtahan</button>
+            </div>
+          </div>
+        `).join("");
+      }
+
+      // Render students table
+      const tbody = document.getElementById("selectedGroupStudentsTableBody");
+      const students = studentsData.students;
+      if (students.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:1.5rem; color:var(--slate-400);">Bu qrupa hələ tələbə əlavə edilməyib. "+ Bu Qrupa Tələbə Hesabı Aç" düyməsini basın.</td></tr>`;
+      } else {
+        tbody.innerHTML = students.map(s => `
+          <tr>
+            <td><strong>${s.full_name}</strong></td>
+            <td style="font-family:monospace; font-size:0.82rem;">${s.email}</td>
+            <td>
+              ${s.must_change_password ? `
+                <span class="card-badge badge-pending">⚠️ İlkin Şifrə (Dəyişmə Tələb Olunur)</span>
+              ` : `
+                <span class="card-badge badge-revealed">✅ Şəxsi Şifrə Qeydə Alınıb</span>
+              `}
+            </td>
+            <td>
+              ${s.initial_password ? `
+                <code style="background:#f1f5f9; padding:0.2rem 0.4rem; border-radius:4px; font-weight:700;">${s.initial_password}</code>
+              ` : `<span style="color:var(--slate-400); font-size:0.8rem;">Dəyişdirilib (Gizli)</span>`}
+            </td>
+            <td style="font-size:0.78rem; color:var(--slate-500);">${new Date(s.created_at).toLocaleDateString("az-AZ")}</td>
+          </tr>
+        `).join("");
+      }
+
+      this.loadTutorGroups();
+    } catch (e) {
+      this.showToast("Qrup təfərrüatları yüklənmədi.", "error");
+    }
+  }
+
+  openNewGroupModal() {
+    document.getElementById("newGroupModal").classList.add("active");
+  }
+
+  async handleCreateGroup(event) {
+    event.preventDefault();
+    const name = document.getElementById("groupNameInput").value.trim();
+    const faculty = document.getElementById("groupFacultyInput").value.trim();
+
+    try {
+      const res = await this.fetchWithAuth("/api/groups", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, faculty })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.closeModal("newGroupModal");
+        this.selectedGroupId = data.group_id;
+        this.loadTutorGroups();
+      } else {
+        this.showToast(data.detail || "Qrup yaradıla bilmədi.", "error");
+      }
+    } catch {
+      this.showToast("Xəta baş verdi.", "error");
+    }
+  }
+
+  async openProvisionStudentModal() {
+    const select = document.getElementById("provGroupSelect");
+    select.innerHTML = "<option>Qruplar yüklənir...</option>";
+
+    try {
+      const res = await this.fetchWithAuth("/api/groups");
+      const groups = await res.json();
+      select.innerHTML = groups.map(g => `
+        <option value="${g.id}" ${this.selectedGroupId === g.id ? 'selected' : ''}>${g.name} (${g.faculty})</option>
+      `).join("");
+
+      document.getElementById("provisionStudentModal").classList.add("active");
+    } catch {
+      this.showToast("Qrupları yükləmək mümkün olmadı.", "error");
+    }
+  }
+
+  openProvisionStudentModalForSelectedGroup() {
+    this.openProvisionStudentModal();
+  }
+
+  generateRandomInitialPassword() {
+    const chars = "abcdefghjkmnpqrstuvwxyz23456789!@#$%";
+    let pwd = "start";
+    for (let i = 0; i < 4; i++) {
+      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    pwd += "!";
+    document.getElementById("provInitialPassword").value = pwd;
+  }
+
+  async handleProvisionStudent(event) {
+    event.preventDefault();
+    const full_name = document.getElementById("provFullName").value.trim();
+    const email = document.getElementById("provEmail").value.trim();
+    const group_id = parseInt(document.getElementById("provGroupSelect").value, 10);
+    const initial_password = document.getElementById("provInitialPassword").value.trim();
+
+    try {
+      const res = await this.fetchWithAuth("/api/tutor/provision-student", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ full_name, email, group_id, initial_password })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        this.showToast(data.message, "success");
+        this.closeModal("provisionStudentModal");
+        if (this.selectedGroupId === group_id) {
+          this.selectGroup(group_id);
+        }
+      } else {
+        this.showToast(data.detail || "Hesab açıla bilmədi.", "error");
+      }
+    } catch {
+      this.showToast("Xəta baş verdi.", "error");
+    }
+  }
+
   // ---------------- MÜƏLLİM WORKFLOW (ANONYMOUS GRADING) ----------------
   async loadTeacherQueue() {
     try {
@@ -650,7 +927,6 @@ class BlindGradeApp {
       document.getElementById("gradeModalPreview").textContent = sub.content_preview || "Tələbə həlli";
       this.currentSubmissionPreviewUrl = `/uploads/${sub.file_name}`;
 
-      // Rubric criteria setup
       this.currentRubricCriteria = sub.rubric || [];
       const container = document.getElementById("rubricCriteriaContainer");
 
@@ -754,12 +1030,15 @@ class BlindGradeApp {
     }
   }
 
-  // ---------------- TƏLƏBƏ ŞƏXSİ KABİNETİ ----------------
+  // ---------------- TƏLƏBƏ ŞƏXSİ KABİNETİ (GROUP SUBJECTS) ----------------
   async loadStudentGrades() {
     try {
       const res = await this.fetchWithAuth("/api/student/grades");
       if (!res.ok) return;
       const data = await res.json();
+
+      document.getElementById("studentWelcomeTitle").textContent = `Tələbə Şəxsi Kabineti: ${data.student_name}`;
+      document.getElementById("studentGroupSubTitle").textContent = `Qrup: ${data.group_name} (${data.group_faculty}) | Şəxsi Giriş və İmtahan Nəticələri`;
 
       document.getElementById("studentCourseCount").textContent = data.summary.enrolled_courses_count;
       document.getElementById("studentGradedExamsCount").textContent = data.summary.graded_exams_count;
@@ -778,6 +1057,9 @@ class BlindGradeApp {
               <h3 style="font-size: 1.15rem; font-weight: 700;">${c.course_code} - ${c.course_title}</h3>
               <p style="font-size: 0.78rem; opacity: 0.85;">Semestr: ${c.semester} | Müəllim: ${c.teacher_name} | Tyutor: ${c.tutor_name}</p>
             </div>
+            <span class="card-badge" style="background: rgba(255,255,255,0.2); color:white; font-size:0.75rem;">
+              👥 ${data.group_name} Fənni
+            </span>
           </div>
 
           <div class="student-exams-row">
@@ -786,7 +1068,7 @@ class BlindGradeApp {
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
                 <span class="card-badge badge-midterm" style="font-size: 0.8rem;">Midterm (Aralıq)</span>
                 <span class="card-badge ${c.midterm && c.midterm.is_revealed ? 'badge-revealed' : 'badge-pending'}">
-                  ${c.midterm ? c.midterm.status_label_az : 'İmtahan Yoxdur'}
+                  ${c.midterm ? c.midterm.status_label_az : 'İmtahan Planlaşdırılmayıb'}
                 </span>
               </div>
 
@@ -823,7 +1105,7 @@ class BlindGradeApp {
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
                 <span class="card-badge badge-final" style="font-size: 0.8rem;">Final (Yekun)</span>
                 <span class="card-badge ${c.final && c.final.is_revealed ? 'badge-revealed' : 'badge-pending'}">
-                  ${c.final ? c.final.status_label_az : 'İmtahan Yoxdur'}
+                  ${c.final ? c.final.status_label_az : 'İmtahan Planlaşdırılmayıb'}
                 </span>
               </div>
 
@@ -919,19 +1201,35 @@ class BlindGradeApp {
   }
 
   async openNewCourseModal() {
-    const select = document.getElementById("courseTeacherSelect");
-    select.innerHTML = "<option>Müəllimlər yüklənir...</option>";
+    const groupSelect = document.getElementById("courseGroupSelect");
+    const teacherSelect = document.getElementById("courseTeacherSelect");
+    groupSelect.innerHTML = "<option>Qruplar yüklənir...</option>";
+    teacherSelect.innerHTML = "<option>Müəllimlər yüklənir...</option>";
 
     try {
-      const res = await this.fetchWithAuth("/api/teachers-list");
-      const teachers = await res.json();
-      select.innerHTML = teachers.map(t => `
+      const [groupsRes, teachersRes] = await Promise.all([
+        this.fetchWithAuth("/api/groups"),
+        this.fetchWithAuth("/api/teachers-list")
+      ]);
+      const groups = await groupsRes.json();
+      const teachers = await teachersRes.json();
+
+      groupSelect.innerHTML = groups.map(g => `
+        <option value="${g.id}" ${this.selectedGroupId === g.id ? 'selected' : ''}>${g.name} (${g.faculty})</option>
+      `).join("");
+
+      teacherSelect.innerHTML = teachers.map(t => `
         <option value="${t.id}">${t.full_name} (${t.email})</option>
       `).join("");
+
       document.getElementById("newCourseModal").classList.add("active");
     } catch {
-      this.showToast("Müəllim siyahısını yükləmək mümkün olmadı.", "error");
+      this.showToast("Məlumatları yükləmək mümkün olmadı.", "error");
     }
+  }
+
+  openNewCourseModalForSelectedGroup() {
+    this.openNewCourseModal();
   }
 
   async handleCreateCourse(event) {
@@ -940,17 +1238,21 @@ class BlindGradeApp {
     const title = document.getElementById("courseTitle").value.trim();
     const semester = document.getElementById("courseSemester").value.trim();
     const teacher_id = parseInt(document.getElementById("courseTeacherSelect").value, 10);
+    const group_id = parseInt(document.getElementById("courseGroupSelect").value, 10);
 
     try {
       const res = await this.fetchWithAuth("/api/courses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code, title, semester, teacher_id })
+        body: JSON.stringify({ code, title, semester, teacher_id, group_id })
       });
       if (res.ok) {
         this.showToast("Yeni fənn uğurla əlavə edildi.", "success");
         this.closeModal("newCourseModal");
         this.loadTutorDashboard();
+        if (this.selectedGroupId === group_id) {
+          this.selectGroup(group_id);
+        }
       } else {
         const d = await res.json();
         this.showToast(d.detail || "Fənn yaradıla bilmədi.", "error");
@@ -968,12 +1270,19 @@ class BlindGradeApp {
       const res = await this.fetchWithAuth("/api/courses");
       const courses = await res.json();
       select.innerHTML = courses.map(c => `
-        <option value="${c.id}">${c.code} - ${c.title}</option>
+        <option value="${c.id}">${c.code} - ${c.title} ${c.group_name ? `(${c.group_name})` : ''}</option>
       `).join("");
       document.getElementById("newExamModal").classList.add("active");
     } catch {
       this.showToast("Fənlər siyahısını yükləmək mümkün olmadı.", "error");
     }
+  }
+
+  openNewExamModalForCourse(courseId) {
+    this.openNewExamModal().then(() => {
+      const select = document.getElementById("examCourseSelect");
+      if (select) select.value = courseId;
+    });
   }
 
   async handleCreateExam(event) {

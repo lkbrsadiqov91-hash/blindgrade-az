@@ -17,7 +17,7 @@
       <div class="brand-icon">🎓</div>
       <div class="brand-text">
         <h1>BlindGrade AZ</h1>
-        <p>Anonim İmtahan və Qiymətləndirmə Portalı</p>
+        <p>Anonim İmtahan, Qrup Tədris və Qiymətləndirmə Portalı</p>
       </div>
     </div>
 
@@ -62,7 +62,7 @@
     <section id="authView" class="auth-container">
       <div class="auth-header">
         <h2>Universitet Şəxsi Kabinetinə Giriş</h2>
-        <p>Tyutor, Müəllim və Tələbə üçün təhlükəsiz və anonim qiymətləndirmə platforması</p>
+        <p>Tyutor tərəfindən açılan qrup hesabları, ilkin şifrələr və təhlükəsiz anonim qiymətləndirmə</p>
       </div>
 
       <div class="auth-body">
@@ -87,7 +87,7 @@
             <input type="email" id="loginEmail" class="form-input" placeholder="məs: ku312313@univer.edu.az" required>
           </div>
           <div class="form-group">
-            <label for="loginPassword">Şifrə</label>
+            <label for="loginPassword">Şifrə (və ya Tyutorun verdiyi ilkin şifrə)</label>
             <input type="password" id="loginPassword" class="form-input" placeholder="••••••••" required>
           </div>
           <button type="submit" class="btn btn-primary" style="width: 100%; margin-top: 0.5rem;">
@@ -132,112 +132,195 @@
     <section id="tutorCabinet" class="cabinet-section">
       <div class="section-header">
         <div>
-          <h2 class="section-title">Tyutor Kabineti (İmtahan və Nəticə Koordinatoru)</h2>
-          <p class="section-subtitle">İmtahanların təşkili, vərəqlərin anonimləşdirilməsi və nəticələrin tələbələrə çatdırılması</p>
+          <h2 class="section-title">Tyutor Kabineti (Qrup, Fənlər və İmtahan Koordinatoru)</h2>
+          <p class="section-subtitle">Tələbə qruplarının açılması, qrupa fənlərin əlavəsi, ilkin şifrələrin təyini və imtahan iş axını</p>
         </div>
-        <div style="display: flex; gap: 0.5rem;">
-          <button class="btn btn-secondary" onclick="app.openNewCourseModal()">+ Yeni Fənn</button>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button class="btn btn-secondary" onclick="app.openNewGroupModal()">+ Yeni Qrup</button>
+          <button class="btn btn-secondary" onclick="app.openProvisionStudentModal()">+ Tələbə Hesabı Aç</button>
+          <button class="btn btn-secondary" onclick="app.openNewCourseModal()">+ Qrupa Fənn Əlavə Et</button>
           <button class="btn btn-primary" onclick="app.openNewExamModal()">+ Yeni İmtahan</button>
         </div>
       </div>
 
-      <!-- Stats Grid -->
-      <div class="stats-grid">
-        <div class="stat-card">
-          <div class="stat-title">Fənlər</div>
-          <div class="stat-value" id="tutorCourseCount">0</div>
-          <div class="stat-sub">Aktiv semestr</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-title">İmtahanlar</div>
-          <div class="stat-value" id="tutorExamCount">0</div>
-          <div class="stat-sub">Midterm & Final</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-title">Yoxlama Vəziyyəti</div>
-          <div class="stat-value" id="tutorGradedCount" style="color: var(--accent);">0</div>
-          <div class="stat-sub">Vərəqlər üzrə</div>
-        </div>
-        <div class="stat-card">
-          <div class="stat-title">Çatdırılan Nəticələr</div>
-          <div class="stat-value" id="tutorDistributedCount" style="color: var(--success);">0</div>
-          <div class="stat-sub">Tələbə kabinetinə ötürülüb</div>
-        </div>
+      <!-- Tutor Navigation Sub-tabs -->
+      <div class="tabs" style="margin-bottom: 1.5rem;">
+        <button class="tab-btn active" id="tabTutorExamsBtn" onclick="app.switchTutorTab('exams')">
+          📋 İmtahanlar və Anonim Vərəqlər
+        </button>
+        <button class="tab-btn" id="tabTutorGroupsBtn" onclick="app.switchTutorTab('groups')">
+          👥 Qruplar, Tələbə Hesabları və Fənlər
+        </button>
       </div>
 
-      <!-- Exams List -->
-      <h3 style="margin-bottom: 1rem; font-size: 1.15rem;">İmtahanlar və İdarəetmə Paneli</h3>
-      <div class="cards-grid" id="tutorExamsGrid">
-        <!-- Rendered via JS -->
-      </div>
-
-      <!-- Exam Submissions Detail View (When an exam is selected) -->
-      <div id="tutorExamDetailPanel" style="display: none; margin-top: 2rem;">
-        <div class="section-header">
-          <div>
-            <h3 class="section-title" id="tutorSelectedExamTitle">İmtahan Vərəqləri və Anonim Kodlar</h3>
-            <p class="section-subtitle" id="tutorSelectedExamSub">Status və Qiymətləndirmə</p>
+      <!-- Sub-view 1: Exams & Grading -->
+      <div id="tutorExamsSubView">
+        <!-- Stats Grid -->
+        <div class="stats-grid">
+          <div class="stat-card">
+            <div class="stat-title">Fənlər</div>
+            <div class="stat-value" id="tutorCourseCount">0</div>
+            <div class="stat-sub">Qruplar üzrə cəmi</div>
           </div>
-          <div style="display: flex; gap: 0.5rem;" id="tutorExamActionBtns">
-            <!-- Dynamic Actions (Vərəq Yüklə, Müəllimə Göndər, Aç və Payla) -->
+          <div class="stat-card">
+            <div class="stat-title">İmtahanlar</div>
+            <div class="stat-value" id="tutorExamCount">0</div>
+            <div class="stat-sub">Midterm & Final</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">Yoxlama Vəziyyəti</div>
+            <div class="stat-value" id="tutorGradedCount" style="color: var(--accent);">0</div>
+            <div class="stat-sub">Yoxlanılmış vərəqlər</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-title">Çatdırılan Nəticələr</div>
+            <div class="stat-value" id="tutorDistributedCount" style="color: var(--success);">0</div>
+            <div class="stat-sub">Tələbə kabinetinə ötürülüb</div>
           </div>
         </div>
 
-        <div class="table-responsive">
-          <table class="portal-table">
-            <thead>
-              <tr>
-                <th>Tələbə</th>
-                <th>E-poçt</th>
-                <th>Anonim Kod</th>
-                <th>İmtahan Vərəqi</th>
-                <th>Toplanan Bal</th>
-                <th>Fəallıq Statusu</th>
-                <th>Əməliyyat</th>
-              </tr>
-            </thead>
-            <tbody id="tutorSubmissionsTableBody">
-              <!-- Rendered via JS -->
-            </tbody>
-          </table>
+        <!-- Exams List -->
+        <h3 style="margin-bottom: 1rem; font-size: 1.15rem;">İmtahanlar və İdarəetmə Paneli</h3>
+        <div class="cards-grid" id="tutorExamsGrid">
+          <!-- Rendered via JS -->
         </div>
 
-        <!-- Bias and Fairness Analytics Area -->
-        <div id="biasAnalyticsBox" class="analytics-box" style="display: none;">
-          <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--primary);">
-            📊 Qərəzsizlik və Obyektivlik Analitikası (Fairness & Bias Analytics)
-          </h3>
-          <p style="font-size: 0.85rem; color: var(--slate-600); margin-bottom: 1.25rem;">
-            Anonim rubrik qiymətləndirilməsinin tələbənin fərdi potensialına və subyektiv auditoriya təəssüratına təsiri:
-          </p>
-
-          <div class="insight-callout">
-            <h4>💡 Sistem İnsaytı</h4>
-            <p id="biasInsightText">Analitika hesablanır...</p>
+        <!-- Exam Submissions Detail View (When an exam is selected) -->
+        <div id="tutorExamDetailPanel" style="display: none; margin-top: 2rem;">
+          <div class="section-header">
+            <div>
+              <h3 class="section-title" id="tutorSelectedExamTitle">İmtahan Vərəqləri və Anonim Kodlar</h3>
+              <p class="section-subtitle" id="tutorSelectedExamSub">Status və Qiymətləndirmə</p>
+            </div>
+            <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;" id="tutorExamActionBtns">
+              <!-- Dynamic Actions (Vərəq Yüklə, Müəllimə Göndər, Aç və Payla) -->
+            </div>
           </div>
 
-          <div class="comparison-grid" id="biasStatsCards">
-            <!-- Comparison cards rendered by JS -->
-          </div>
-
-          <h4 style="font-size: 0.95rem; margin-bottom: 0.75rem;">Fərdi Tələbələr Üzrə Obyektivlik Müqayisəsi:</h4>
           <div class="table-responsive">
             <table class="portal-table">
               <thead>
                 <tr>
-                  <th>Anonim Kod</th>
                   <th>Tələbə</th>
-                  <th>Auditoriya Davranışı</th>
-                  <th>Subyektiv İlkin Gözlənti</th>
-                  <th>Obyektiv Anonim İmtahan Balı</th>
-                  <th>Fərq (Delta)</th>
-                  <th>Nəticə</th>
+                  <th>E-poçt</th>
+                  <th>Qrup</th>
+                  <th>Anonim Kod</th>
+                  <th>İmtahan Vərəqi</th>
+                  <th>Toplanan Bal</th>
+                  <th>Fəallıq Statusu</th>
+                  <th>Əməliyyat</th>
                 </tr>
               </thead>
-              <tbody id="biasComparisonTableBody">
-                <!-- Rendered by JS -->
+              <tbody id="tutorSubmissionsTableBody">
+                <!-- Rendered via JS -->
               </tbody>
             </table>
+          </div>
+
+          <!-- Bias and Fairness Analytics Area -->
+          <div id="biasAnalyticsBox" class="analytics-box" style="display: none;">
+            <h3 style="font-size: 1.15rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--primary);">
+              📊 Qərəzsizlik və Obyektivlik Analitikası (Fairness & Bias Analytics)
+            </h3>
+            <p style="font-size: 0.85rem; color: var(--slate-600); margin-bottom: 1.25rem;">
+              Anonim rubrik qiymətləndirilməsinin tələbənin fərdi potensialına və subyektiv auditoriya təəssüratına təsiri:
+            </p>
+
+            <div class="insight-callout">
+              <h4>💡 Sistem İnsaytı</h4>
+              <p id="biasInsightText">Analitika hesablanır...</p>
+            </div>
+
+            <div class="comparison-grid" id="biasStatsCards">
+              <!-- Comparison cards rendered by JS -->
+            </div>
+
+            <h4 style="font-size: 0.95rem; margin-bottom: 0.75rem;">Fərdi Tələbələr Üzrə Obyektivlik Müqayisəsi:</h4>
+            <div class="table-responsive">
+              <table class="portal-table">
+                <thead>
+                  <tr>
+                    <th>Anonim Kod</th>
+                    <th>Tələbə</th>
+                    <th>Auditoriya Davranışı</th>
+                    <th>Subyektiv İlkin Gözlənti</th>
+                    <th>Obyektiv Anonim İmtahan Balı</th>
+                    <th>Fərq (Delta)</th>
+                    <th>Nəticə</th>
+                  </tr>
+                </thead>
+                <tbody id="biasComparisonTableBody">
+                  <!-- Rendered by JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-view 2: Groups, Provisioning & Group Subjects -->
+      <div id="tutorGroupsSubView" style="display: none;">
+        <div style="background: white; border-radius: var(--radius-lg); border: 1px solid var(--slate-200); padding: 1.5rem; margin-bottom: 1.75rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <div>
+              <h3 style="font-size: 1.15rem; font-weight: 700;">Tələbə Qrupları</h3>
+              <p style="font-size: 0.82rem; color: var(--slate-600);">Qrup seçərək həmin qrupa aid bütün fənləri və tələbə hesablarını idarə edin</p>
+            </div>
+            <button class="btn btn-sm btn-primary" onclick="app.openNewGroupModal()">+ Yeni Qrup</button>
+          </div>
+          <div class="cards-grid" id="tutorGroupsListGrid">
+            <!-- Rendered via JS -->
+          </div>
+        </div>
+
+        <!-- Selected Group Detail Pane -->
+        <div id="selectedGroupPane" style="display: none;">
+          <div class="section-header">
+            <div>
+              <h3 class="section-title" id="selectedGroupNameTitle">Qrup Təfərrüatları</h3>
+              <p class="section-subtitle" id="selectedGroupFacultySub">Fakültə məlumatı</p>
+            </div>
+            <div style="display: flex; gap: 0.5rem;">
+              <button class="btn btn-sm btn-primary" onclick="app.openProvisionStudentModalForSelectedGroup()">
+                + Bu Qrupa Tələbə Hesabı Aç (İlkin Şifrə ilə)
+              </button>
+              <button class="btn btn-sm btn-secondary" onclick="app.openNewCourseModalForSelectedGroup()">
+                + Bu Qrupa Fənn Əlavə Et
+              </button>
+            </div>
+          </div>
+
+          <!-- Group Subjects -->
+          <div style="margin-bottom: 1.75rem;">
+            <h4 style="font-size: 1rem; font-weight: 700; margin-bottom: 0.75rem;">
+              📚 Qrupa Aid Fənlər (Tələbə Kabinetində Əks Olunan Bütün Fənlər):
+            </h4>
+            <div class="cards-grid" id="selectedGroupCoursesGrid">
+              <!-- Rendered via JS -->
+            </div>
+          </div>
+
+          <!-- Group Students & Provisioned Accounts Table -->
+          <div>
+            <h4 style="font-size: 1rem; font-weight: 700; margin-bottom: 0.75rem;">
+              👥 Qrupun Tələbələri və Şəxsi Hesab Statusları:
+            </h4>
+            <div class="table-responsive">
+              <table class="portal-table">
+                <thead>
+                  <tr>
+                    <th>Tələbə Adı və Soyadı</th>
+                    <th>Universitet E-poçtu</th>
+                    <th>Şifrə Vəziyyəti</th>
+                    <th>İlkin Şifrə (Tyutor Qeydi)</th>
+                    <th>Qeydiyyat Tarixi</th>
+                  </tr>
+                </thead>
+                <tbody id="selectedGroupStudentsTableBody">
+                  <!-- Rendered via JS -->
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>
@@ -286,8 +369,8 @@
     <section id="studentCabinet" class="cabinet-section">
       <div class="section-header">
         <div>
-          <h2 class="section-title">Tələbə Şəxsi Kabineti</h2>
-          <p class="section-subtitle">Fərdi fənləriniz, Midterm və Final ballarınız və müəllim rəyləri</p>
+          <h2 class="section-title" id="studentWelcomeTitle">Tələbə Şəxsi Kabineti</h2>
+          <p class="section-subtitle" id="studentGroupSubTitle">Fərdi fənləriniz, Midterm və Final ballarınız və müəllim rəyləri</p>
         </div>
         <button class="btn btn-secondary btn-sm" onclick="app.loadStudentGrades()">🔄 Yenilə</button>
       </div>
@@ -295,9 +378,9 @@
       <!-- Student Stats -->
       <div class="stats-grid">
         <div class="stat-card">
-          <div class="stat-title">Fənn Sayı</div>
+          <div class="stat-title">Qrup Fənləri</div>
           <div class="stat-value" id="studentCourseCount">0</div>
-          <div class="stat-sub">Qeydiyyatda olan fənlər</div>
+          <div class="stat-sub">Qrup tədris planı üzrə</div>
         </div>
         <div class="stat-card">
           <div class="stat-title">Elan Edilmiş İmtahanlar</div>
@@ -313,7 +396,7 @@
 
       <!-- Privacy Notice for Student -->
       <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-left: 4px solid #2563eb; padding: 0.85rem 1.15rem; border-radius: var(--radius-sm); margin-bottom: 1.5rem; font-size: 0.82rem; color: #1e40af;">
-        🛡️ <strong>Şəxsi Giriş və Məlumat Məxfiliyi:</strong> Siz yalnız öz şəxsi fənlərinizi, Midterm və Final imtahan nəticələrinizi görə bilərsiniz. Heç bir digər tələbənin balları və ya anonim kodları sizin kabinetinizdə göstərilmir.
+        🛡️ <strong>Şəxsi Giriş və Məlumat Məxfiliyi:</strong> Siz yalnız öz qrupunuzun fənlərini, şəxsi Midterm və Final imtahan nəticələrinizi görə bilərsiniz. Heç bir digər tələbənin balları və ya anonim kodları sizin kabinetinizdə göstərilmir.
       </div>
 
       <!-- Student Courses and Grades Container -->
@@ -325,6 +408,101 @@
   </main>
 
   <!-- ================= MODALS ================= -->
+
+  <!-- Modal: Mandatory First-Login Password Change -->
+  <div class="modal-overlay" id="firstLoginPasswordModal">
+    <div class="modal-content" style="max-width: 500px;">
+      <div class="modal-header" style="background: var(--primary); color: white;">
+        <h3 class="modal-title" style="color: white;">🔒 İlk Giriş: Şəxsi Şifrənizi Təyin Edin</h3>
+      </div>
+      <form id="firstLoginForm" onsubmit="app.handleChangeInitialPassword(event)">
+        <div class="modal-body">
+          <div style="background: #fffbeb; border: 1px solid #fef3c7; border-left: 4px solid #f59e0b; padding: 0.85rem; border-radius: var(--radius-sm); font-size: 0.84rem; color: #92400e; margin-bottom: 1.25rem;">
+            Hörmətli tələbə, hesabınız tyutor tərəfindən ilkin şifrə ilə açılmışdır. Təhlükəsizlik qaydalarına əsasən, şəxsi kabinetə daxil olmaq üçün öz daimi şifrənizi təyin etməlisiniz.
+          </div>
+          <div class="form-group">
+            <label for="newPasswordInput">Yeni Şəxsi Şifrə (minimum 6 simvol)</label>
+            <input type="password" id="newPasswordInput" class="form-input" placeholder="Yeni şifrəniz" minlength="6" required>
+          </div>
+          <div class="form-group">
+            <label for="confirmPasswordInput">Yeni Şifrənin Təkrarı</label>
+            <input type="password" id="confirmPasswordInput" class="form-input" placeholder="Təkrar daxil edin" minlength="6" required>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="submit" class="btn btn-success" style="width: 100%;">
+            Şifrəni Təsdiqlə və Kabinetə Keç ➔
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Provision Student Account (Tutor) -->
+  <div class="modal-overlay" id="provisionStudentModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Yeni Tələbə Hesabı Aç (İlkin Şifrə ilə)</h3>
+        <button class="modal-close" onclick="app.closeModal('provisionStudentModal')">&times;</button>
+      </div>
+      <form id="provisionStudentForm" onsubmit="app.handleProvisionStudent(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="provFullName">Tələbənin Adı və Soyadı</label>
+            <input type="text" id="provFullName" class="form-input" placeholder="məs: Fərid Kərimov" required>
+          </div>
+          <div class="form-group">
+            <label for="provEmail">Universitet E-poçtu</label>
+            <input type="email" id="provEmail" class="form-input" placeholder="məs: ferid.k@univer.edu.az" required>
+          </div>
+          <div class="form-group">
+            <label for="provGroupSelect">Tələbə Qrupu</label>
+            <select id="provGroupSelect" class="form-select" required>
+              <!-- Filled via JS -->
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="provInitialPassword">Təyin Edilən İlkin Şifrə</label>
+            <div style="display: flex; gap: 0.5rem;">
+              <input type="text" id="provInitialPassword" class="form-input" value="start2026!" minlength="6" required style="font-family: monospace;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="app.generateRandomInitialPassword()">🎲 Təsadüfi</button>
+            </div>
+            <small style="color: var(--slate-400);">Tələbə bu şifrə ilə ilk dəfə daxil olanda sistem avtomatik olaraq yeni şifrə təyin etməsini tələb edəcək.</small>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('provisionStudentModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">Hesabı Yarat</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create New Group (Tutor) -->
+  <div class="modal-overlay" id="newGroupModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Yeni Tələbə Qrupu Yarat</h3>
+        <button class="modal-close" onclick="app.closeModal('newGroupModal')">&times;</button>
+      </div>
+      <form id="newGroupForm" onsubmit="app.handleCreateGroup(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="groupNameInput">Qrupun Adı / Kodu</label>
+            <input type="text" id="groupNameInput" class="form-input" placeholder="məs: Qrup-303" required>
+          </div>
+          <div class="form-group">
+            <label for="groupFacultyInput">Fakültə və ya İxtisas Təsviri</label>
+            <input type="text" id="groupFacultyInput" class="form-input" value="Kompüter Mühəndisliyi" required>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="app.closeModal('newGroupModal')">Ləğv Et</button>
+          <button type="submit" class="btn btn-primary">Qrupu Yarat</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Modal: Upload Student Exam Sheet (Tyutor) -->
   <div class="modal-overlay" id="uploadSheetModal">
@@ -414,11 +592,17 @@
   <div class="modal-overlay" id="newCourseModal">
     <div class="modal-content">
       <div class="modal-header">
-        <h3 class="modal-title">Yeni Fənn Əlavə Et</h3>
+        <h3 class="modal-title">Qrupa Yeni Fənn Əlavə Et</h3>
         <button class="modal-close" onclick="app.closeModal('newCourseModal')">&times;</button>
       </div>
       <form id="newCourseForm" onsubmit="app.handleCreateCourse(event)">
         <div class="modal-body">
+          <div class="form-group">
+            <label for="courseGroupSelect">Tələbə Qrupu</label>
+            <select id="courseGroupSelect" class="form-select" required>
+              <!-- Filled via JS -->
+            </select>
+          </div>
           <div class="form-group">
             <label for="courseCode">Fənn Kodu</label>
             <input type="text" id="courseCode" class="form-input" placeholder="məs: CS401" required>
@@ -463,7 +647,7 @@
           </div>
           <div class="form-group">
             <label for="examTitle">İmtahanın Başlığı</label>
-            <input type="text" id="examTitle" class="form-input" placeholder="məs: CS201 Aralıq İmtahanı" required>
+            <input type="text" id="examTitle" class="form-input" placeholder="məs: CS101 Aralıq İmtahanı" required>
           </div>
           <div class="form-group">
             <label for="examTypeSelect">İmtahan Növü</label>
@@ -473,7 +657,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label>Qiymətləndirmə Rubriki Meyarları (Cəmi 100 bal olmalıdır)</label>
+            <label>Qiymətləndirmə Rubriki Meyarları (Cəmi 100 bal)</label>
             <div id="newExamRubricList">
               <div class="rubric-row" style="display: flex; gap: 0.5rem; margin-bottom: 0.5rem;">
                 <input type="text" class="form-input crit-name" placeholder="Meyar Adı (məs: Məntiq)" value="Məntiqi Həll və Düzgünlük" required style="flex: 2;">
@@ -503,7 +687,7 @@
 
   <!-- Footer -->
   <footer>
-    <p><strong>BlindGrade AZ</strong> &copy; 2026. Bütün hüquqlar qorunur. Universitetlər üçün Anonim Rubrik Qiymətləndirmə Portalı.</p>
+    <p><strong>BlindGrade AZ</strong> &copy; 2026. Bütün hüquqlar qorunur. Universitetlər üçün Anonim Rubrik Qiymətləndirmə və Qrup Tədris Portalı.</p>
   </footer>
 
   <!-- Scripts -->

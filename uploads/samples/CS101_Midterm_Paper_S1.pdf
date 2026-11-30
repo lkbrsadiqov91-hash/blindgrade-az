@@ -1,0 +1,6 @@
+=== BAKI DÖVLƏT UNİVERSİTETİ / İMTAHAN VƏRƏQİ ===
+Fənn: CS101 Alqoritmlər və Məlumat Strukturları (Qrup-101)
+Sual 1: Red-Black Trees balanslaşdırma və rotasiya qaydaları.
+Həll: O(log n) axtarış və dinamik balans rotasiyaları mükəmməl çəkilib.
+Sual 2: Dinamik Proqramlaşdırma (LIS).
+Həll: O(n log n) binar axtarış modeli tətbiq olunub.

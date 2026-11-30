@@ -1,6 +1,7 @@
 """
 Database schema, connection management, queries, and demo seeding for BlindGrade AZ.
-Using SQLite with foreign key enforcement and JSON field serialization.
+Includes student groups, mandatory first-login password change,
+group course management, anonymous grading, and bias analytics.
 """
 import json
 import sqlite3
@@ -22,11 +23,18 @@ def get_db_connection() -> sqlite3.Connection:
 
 
 def init_db():
-    """Create all required tables if they do not exist."""
+    """Create all required tables and apply any schema migrations."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
     cursor.executescript("""
+    CREATE TABLE IF NOT EXISTS student_groups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL,
+        faculty TEXT NOT NULL DEFAULT 'Kompüter Elmləri və İnformasiya Texnologiyaları',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         email TEXT UNIQUE NOT NULL,
@@ -34,6 +42,9 @@ def init_db():
         full_name TEXT NOT NULL,
         role TEXT NOT NULL CHECK(role IN ('tutor', 'teacher', 'student')),
         department TEXT DEFAULT 'Kompüter Elmləri və Mühəndisliyi',
+        group_id INTEGER REFERENCES student_groups(id) ON DELETE SET NULL,
+        must_change_password INTEGER DEFAULT 0,
+        initial_password TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -44,6 +55,7 @@ def init_db():
         semester TEXT NOT NULL,
         tutor_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        group_id INTEGER REFERENCES student_groups(id) ON DELETE SET NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -102,6 +114,21 @@ def init_db():
     );
     """)
 
+    # Migrations for existing databases
+    cursor.execute("PRAGMA table_info(users)")
+    user_cols = {row["name"] for row in cursor.fetchall()}
+    if "group_id" not in user_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN group_id INTEGER REFERENCES student_groups(id)")
+    if "must_change_password" not in user_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0")
+    if "initial_password" not in user_cols:
+        cursor.execute("ALTER TABLE users ADD COLUMN initial_password TEXT")
+
+    cursor.execute("PRAGMA table_info(courses)")
+    course_cols = {row["name"] for row in cursor.fetchall()}
+    if "group_id" not in course_cols:
+        cursor.execute("ALTER TABLE courses ADD COLUMN group_id INTEGER REFERENCES student_groups(id)")
+
     conn.commit()
     conn.close()
 
@@ -118,28 +145,118 @@ def rows_to_dicts(rows: List[sqlite3.Row]) -> List[Dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
+# ---------------- GROUP OPERATIONS ----------------
+
+def create_student_group(name: str, faculty: str = "Kompüter Elmləri və İnformasiya Texnologiyaları") -> int:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(
+        "INSERT INTO student_groups (name, faculty) VALUES (?, ?)",
+        (name.strip(), faculty.strip())
+    )
+    gid = cursor.lastrowid
+    conn.commit()
+    conn.close()
+    return gid
+
+
+def list_student_groups() -> List[Dict[str, Any]]:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT g.*,
+               (SELECT COUNT(*) FROM users WHERE group_id = g.id AND role = 'student') as student_count,
+               (SELECT COUNT(*) FROM courses WHERE group_id = g.id) as course_count
+        FROM student_groups g
+        ORDER BY g.name ASC
+    """)
+    rows = cursor.fetchall()
+    conn.close()
+    return rows_to_dicts(rows)
+
+
+def get_student_group_by_id(group_id: int) -> Optional[Dict[str, Any]]:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM student_groups WHERE id = ?", (group_id,))
+    row = cursor.fetchone()
+    conn.close()
+    return row_to_dict(row)
+
+
+def list_students_by_group(group_id: int) -> List[Dict[str, Any]]:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT id, email, full_name, role, department, group_id, must_change_password, initial_password, created_at
+        FROM users
+        WHERE group_id = ? AND role = 'student'
+        ORDER BY full_name ASC
+    """, (group_id,))
+    rows = cursor.fetchall()
+    conn.close()
+    return rows_to_dicts(rows)
+
+
 # ---------------- USER OPERATIONS ----------------
 
-def create_user(email: str, password_raw: str, full_name: str, role: str, department: str = "Kompüter Elmləri") -> int:
+def create_user(
+    email: str,
+    password_raw: str,
+    full_name: str,
+    role: str,
+    department: str = "Kompüter Elmləri",
+    group_id: Optional[int] = None,
+    must_change_password: bool = False,
+    initial_password: Optional[str] = None
+) -> int:
     """Create a new user with safely hashed password."""
     conn = get_db_connection()
     cursor = conn.cursor()
     pwd_hash = hash_password(password_raw)
-    cursor.execute(
-        "INSERT INTO users (email, password_hash, full_name, role, department) VALUES (?, ?, ?, ?, ?)",
-        (email.strip().lower(), pwd_hash, full_name.strip(), role, department)
-    )
+    cursor.execute("""
+        INSERT INTO users (email, password_hash, full_name, role, department, group_id, must_change_password, initial_password)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        email.strip().lower(),
+        pwd_hash,
+        full_name.strip(),
+        role,
+        department,
+        group_id,
+        1 if must_change_password else 0,
+        initial_password or (password_raw if must_change_password else None)
+    ))
     user_id = cursor.lastrowid
     conn.commit()
     conn.close()
     return user_id
 
 
+def update_user_password(user_id: int, new_password_raw: str):
+    """Update password, mark must_change_password as False, and clear initial_password."""
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    new_hash = hash_password(new_password_raw)
+    cursor.execute("""
+        UPDATE users
+        SET password_hash = ?, must_change_password = 0, initial_password = NULL
+        WHERE id = ?
+    """, (new_hash, user_id))
+    conn.commit()
+    conn.close()
+
+
 def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
     """Fetch user by email address."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM users WHERE email = ?", (email.strip().lower(),))
+    cursor.execute("""
+        SELECT u.*, g.name as group_name, g.faculty as group_faculty
+        FROM users u
+        LEFT JOIN student_groups g ON u.group_id = g.id
+        WHERE u.email = ?
+    """, (email.strip().lower(),))
     row = cursor.fetchone()
     conn.close()
     return row_to_dict(row)
@@ -149,7 +266,14 @@ def get_user_by_id(user_id: int) -> Optional[Dict[str, Any]]:
     """Fetch user by primary key ID."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, email, full_name, role, department, created_at FROM users WHERE id = ?", (user_id,))
+    cursor.execute("""
+        SELECT u.id, u.email, u.full_name, u.role, u.department, u.group_id,
+               u.must_change_password, u.initial_password, u.created_at,
+               g.name as group_name, g.faculty as group_faculty
+        FROM users u
+        LEFT JOIN student_groups g ON u.group_id = g.id
+        WHERE u.id = ?
+    """, (user_id,))
     row = cursor.fetchone()
     conn.close()
     return row_to_dict(row)
@@ -159,7 +283,15 @@ def list_users_by_role(role: str) -> List[Dict[str, Any]]:
     """List all users having a specified role."""
     conn = get_db_connection()
     cursor = conn.cursor()
-    cursor.execute("SELECT id, email, full_name, role, department FROM users WHERE role = ? ORDER BY full_name", (role,))
+    cursor.execute("""
+        SELECT u.id, u.email, u.full_name, u.role, u.department, u.group_id,
+               u.must_change_password, u.initial_password,
+               g.name as group_name
+        FROM users u
+        LEFT JOIN student_groups g ON u.group_id = g.id
+        WHERE u.role = ?
+        ORDER BY u.full_name
+    """, (role,))
     rows = cursor.fetchall()
     conn.close()
     return rows_to_dicts(rows)
@@ -167,12 +299,19 @@ def list_users_by_role(role: str) -> List[Dict[str, Any]]:
 
 # ---------------- COURSE & EXAM OPERATIONS ----------------
 
-def create_course(code: str, title: str, semester: str, tutor_id: int, teacher_id: int) -> int:
+def create_course(
+    code: str,
+    title: str,
+    semester: str,
+    tutor_id: int,
+    teacher_id: int,
+    group_id: Optional[int] = None
+) -> int:
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO courses (code, title, semester, tutor_id, teacher_id) VALUES (?, ?, ?, ?, ?)",
-        (code.strip().upper(), title.strip(), semester.strip(), tutor_id, teacher_id)
+        "INSERT INTO courses (code, title, semester, tutor_id, teacher_id, group_id) VALUES (?, ?, ?, ?, ?, ?)",
+        (code.strip().upper(), title.strip(), semester.strip(), tutor_id, teacher_id, group_id)
     )
     cid = cursor.lastrowid
     conn.commit()
@@ -180,8 +319,8 @@ def create_course(code: str, title: str, semester: str, tutor_id: int, teacher_i
     return cid
 
 
-def list_courses(user_id: Optional[int] = None, role: Optional[str] = None) -> List[Dict[str, Any]]:
-    """List courses filtered by role and user ID if applicable."""
+def list_courses(user_id: Optional[int] = None, role: Optional[str] = None, group_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """List courses filtered by role, user ID, or group ID."""
     conn = get_db_connection()
     cursor = conn.cursor()
 
@@ -189,18 +328,30 @@ def list_courses(user_id: Optional[int] = None, role: Optional[str] = None) -> L
         SELECT c.*,
                tu.full_name as tutor_name, tu.email as tutor_email,
                te.full_name as teacher_name, te.email as teacher_email,
+               g.name as group_name,
                (SELECT COUNT(*) FROM exams WHERE course_id = c.id) as exam_count
         FROM courses c
         JOIN users tu ON c.tutor_id = tu.id
         JOIN users te ON c.teacher_id = te.id
+        LEFT JOIN student_groups g ON c.group_id = g.id
     """
+    conditions = []
     params = []
+
     if role == "tutor" and user_id:
-        query += " WHERE c.tutor_id = ?"
+        conditions.append("c.tutor_id = ?")
         params.append(user_id)
     elif role == "teacher" and user_id:
-        query += " WHERE c.teacher_id = ?"
+        conditions.append("c.teacher_id = ?")
         params.append(user_id)
+
+    if group_id:
+        conditions.append("c.group_id = ?")
+        params.append(group_id)
+
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+
     query += " ORDER BY c.code"
 
     cursor.execute(query, params)
@@ -215,10 +366,12 @@ def get_course_by_id(course_id: int) -> Optional[Dict[str, Any]]:
     cursor.execute("""
         SELECT c.*,
                tu.full_name as tutor_name, tu.email as tutor_email,
-               te.full_name as teacher_name, te.email as teacher_email
+               te.full_name as teacher_name, te.email as teacher_email,
+               g.name as group_name
         FROM courses c
         JOIN users tu ON c.tutor_id = tu.id
         JOIN users te ON c.teacher_id = te.id
+        LEFT JOIN student_groups g ON c.group_id = g.id
         WHERE c.id = ?
     """, (course_id,))
     row = cursor.fetchone()
@@ -244,14 +397,16 @@ def get_exam_by_id(exam_id: int) -> Optional[Dict[str, Any]]:
     conn = get_db_connection()
     cursor = conn.cursor()
     cursor.execute("""
-        SELECT e.*, c.code as course_code, c.title as course_title, c.semester,
+        SELECT e.*, c.code as course_code, c.title as course_title, c.semester, c.group_id,
                c.tutor_id, c.teacher_id,
                tu.full_name as tutor_name,
-               te.full_name as teacher_name
+               te.full_name as teacher_name,
+               g.name as group_name
         FROM exams e
         JOIN courses c ON e.course_id = c.id
         JOIN users tu ON c.tutor_id = tu.id
         JOIN users te ON c.teacher_id = te.id
+        LEFT JOIN student_groups g ON c.group_id = g.id
         WHERE e.id = ?
     """, (exam_id,))
     row = cursor.fetchone()
@@ -267,12 +422,14 @@ def list_exams(course_id: Optional[int] = None) -> List[Dict[str, Any]]:
     conn = get_db_connection()
     cursor = conn.cursor()
     query = """
-        SELECT e.*, c.code as course_code, c.title as course_title,
+        SELECT e.*, c.code as course_code, c.title as course_title, c.group_id,
                c.tutor_id, c.teacher_id,
+               g.name as group_name,
                (SELECT COUNT(*) FROM exam_submissions WHERE exam_id = e.id) as submission_count,
                (SELECT COUNT(*) FROM exam_submissions s JOIN evaluations ev ON s.id = ev.submission_id WHERE s.exam_id = e.id) as graded_count
         FROM exams e
         JOIN courses c ON e.course_id = c.id
+        LEFT JOIN student_groups g ON c.group_id = g.id
     """
     params = []
     if course_id:
@@ -313,7 +470,6 @@ def create_submission(
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Get existing codes to avoid collision
     cursor.execute("SELECT anonymous_code FROM exam_submissions WHERE exam_id = ?", (exam_id,))
     existing_codes = {r["anonymous_code"] for r in cursor.fetchall()}
     anon_code = generate_anonymous_code(existing_codes)
@@ -344,9 +500,11 @@ def list_submissions_for_tutor(exam_id: int) -> List[Dict[str, Any]]:
     cursor.execute("""
         SELECT s.*, u.full_name as student_name, u.email as student_email,
                ev.total_score, ev.feedback, ev.criteria_scores_json, ev.graded_at,
-               imp.activity_tag, imp.prior_impression_score
+               imp.activity_tag, imp.prior_impression_score,
+               g.name as group_name
         FROM exam_submissions s
         JOIN users u ON s.student_id = u.id
+        LEFT JOIN student_groups g ON u.group_id = g.id
         LEFT JOIN evaluations ev ON s.id = ev.submission_id
         LEFT JOIN exams e ON s.exam_id = e.id
         LEFT JOIN student_impressions imp ON (imp.course_id = e.course_id AND imp.student_id = s.student_id)
@@ -371,7 +529,6 @@ def list_submissions_for_teacher(teacher_id: int, exam_id: Optional[int] = None)
     """
     Teacher view: STRICTLY ANONYMOUS.
     Contains NO student_name, student_email, or student_id.
-    Only anonymous_code, submission_id, file, exam title, and rubric.
     """
     conn = get_db_connection()
     cursor = conn.cursor()
@@ -406,7 +563,6 @@ def list_submissions_for_teacher(teacher_id: int, exam_id: Optional[int] = None)
             d["criteria_scores"] = json.loads(d["criteria_scores_json"])
         else:
             d["criteria_scores"] = []
-        # Double check: ensure no student details leak into the returned dict
         for forbidden in ["student_name", "student_email", "student_id"]:
             d.pop(forbidden, None)
         result.append(d)
@@ -491,7 +647,6 @@ def reveal_and_distribute_exam_grades(exam_id: int, tutor_id: int) -> Dict[str, 
     conn = get_db_connection()
     cursor = conn.cursor()
 
-    # Verify tutor manages this exam
     cursor.execute("""
         SELECT e.*, c.code as course_code, c.title as course_title, c.tutor_id
         FROM exams e
@@ -506,10 +661,8 @@ def reveal_and_distribute_exam_grades(exam_id: int, tutor_id: int) -> Dict[str, 
         conn.close()
         raise PermissionError("Siz bu imtahanın təyin olunmuş tyutoru deyilsiniz.")
 
-    # Update exam status
     cursor.execute("UPDATE exams SET status = 'revealed_and_distributed' WHERE id = ?", (exam_id,))
 
-    # Retrieve all graded student submissions
     cursor.execute("""
         SELECT s.student_id, s.anonymous_code, ev.total_score, u.full_name as student_name
         FROM exam_submissions s
@@ -538,7 +691,6 @@ def reveal_and_distribute_exam_grades(exam_id: int, tutor_id: int) -> Dict[str, 
     conn.commit()
     conn.close()
 
-    # Compute fairness analytics
     fairness = get_exam_fairness_analytics(exam_id)
 
     return {
@@ -562,87 +714,138 @@ def get_exam_fairness_analytics(exam_id: int) -> Dict[str, Any]:
 def get_student_grades_and_courses(student_id: int) -> Dict[str, Any]:
     """
     Student view:
-    Returns ONLY the requesting student's courses, Midterm and Final exam grades,
+    Returns the requesting student's group courses, Midterm and Final exam grades,
     detailed rubric criteria breakdown, and feedback.
+    Shows ALL subjects belonging to student's group!
     Never returns other students' data or anonymous codes.
     """
     conn = get_db_connection()
     cursor = conn.cursor()
 
     cursor.execute("""
-        SELECT c.id as course_id, c.code as course_code, c.title as course_title, c.semester,
-               tu.full_name as tutor_name, te.full_name as teacher_name,
-               e.id as exam_id, e.title as exam_title, e.exam_type, e.max_score, e.status as exam_status,
-               s.id as submission_id, s.file_name, s.submission_date,
-               ev.total_score, ev.feedback, ev.criteria_scores_json, ev.graded_at
-        FROM exam_submissions s
-        JOIN exams e ON s.exam_id = e.id
-        JOIN courses c ON e.course_id = c.id
-        JOIN users tu ON c.tutor_id = tu.id
-        JOIN users te ON c.teacher_id = te.id
-        LEFT JOIN evaluations ev ON s.id = ev.submission_id
-        WHERE s.student_id = ?
-        ORDER BY c.code, e.exam_type DESC
+        SELECT u.id, u.full_name, u.email, u.group_id, g.name as group_name, g.faculty as group_faculty
+        FROM users u
+        LEFT JOIN student_groups g ON u.group_id = g.id
+        WHERE u.id = ?
     """, (student_id,))
-    rows = cursor.fetchall()
-    conn.close()
+    student = cursor.fetchone()
+    if not student:
+        conn.close()
+        return {"student_id": student_id, "courses": [], "summary": {}}
 
-    courses_map = {}
+    student_group_id = student["group_id"]
+
+    # Select all courses belonging to student's group OR where student has exam submissions
+    if student_group_id:
+        cursor.execute("""
+            SELECT DISTINCT c.id, c.code, c.title, c.semester, c.group_id,
+                   tu.full_name as tutor_name, te.full_name as teacher_name
+            FROM courses c
+            JOIN users tu ON c.tutor_id = tu.id
+            JOIN users te ON c.teacher_id = te.id
+            WHERE c.group_id = ? OR c.id IN (
+                SELECT e.course_id FROM exams e JOIN exam_submissions s ON s.exam_id = e.id WHERE s.student_id = ?
+            )
+            ORDER BY c.code ASC
+        """, (student_group_id, student_id))
+    else:
+        cursor.execute("""
+            SELECT DISTINCT c.id, c.code, c.title, c.semester, c.group_id,
+                   tu.full_name as tutor_name, te.full_name as teacher_name
+            FROM courses c
+            JOIN users tu ON c.tutor_id = tu.id
+            JOIN users te ON c.teacher_id = te.id
+            WHERE c.id IN (
+                SELECT e.course_id FROM exams e JOIN exam_submissions s ON s.exam_id = e.id WHERE s.student_id = ?
+            )
+            ORDER BY c.code ASC
+        """, (student_id,))
+
+    course_rows = cursor.fetchall()
+    courses_list = []
     total_gpa_score = 0.0
     graded_count = 0
 
-    for r in rows:
-        cid = r["course_id"]
-        if cid not in courses_map:
-            courses_map[cid] = {
-                "course_id": cid,
-                "course_code": r["course_code"],
-                "course_title": r["course_title"],
-                "semester": r["semester"],
-                "tutor_name": r["tutor_name"],
-                "teacher_name": r["teacher_name"],
-                "midterm": None,
-                "final": None,
-            }
-
-        exam_type = r["exam_type"]
-        is_revealed = (r["exam_status"] == "revealed_and_distributed")
-
-        exam_data = {
-            "exam_id": r["exam_id"],
-            "exam_title": r["exam_title"],
-            "exam_type": exam_type,
-            "max_score": r["max_score"],
-            "status": r["exam_status"],
-            "status_label_az": "Nəticə Açıqlandı" if is_revealed else (
-                "Yoxlanılır" if r["total_score"] is not None else "Təhvil verilib (Yoxlama gözləyir)"
-            ),
-            "is_revealed": is_revealed,
-            "file_name": r["file_name"],
-            "submission_date": r["submission_date"],
-            # Strict isolation: score and feedback only shown when revealed
-            "total_score": r["total_score"] if is_revealed else None,
-            "feedback": r["feedback"] if is_revealed else None,
-            "criteria_scores": json.loads(r["criteria_scores_json"]) if (is_revealed and r["criteria_scores_json"]) else None,
-            "graded_at": r["graded_at"] if is_revealed else None,
+    for c in course_rows:
+        cid = c["id"]
+        course_obj = {
+            "course_id": cid,
+            "course_code": c["code"],
+            "course_title": c["title"],
+            "semester": c["semester"],
+            "tutor_name": c["tutor_name"],
+            "teacher_name": c["teacher_name"],
+            "midterm": None,
+            "final": None,
         }
 
-        if is_revealed and r["total_score"] is not None:
-            total_gpa_score += float(r["total_score"])
-            graded_count += 1
+        cursor.execute("""
+            SELECT e.id as exam_id, e.title as exam_title, e.exam_type, e.max_score, e.status as exam_status,
+                   s.id as submission_id, s.file_name, s.submission_date,
+                   ev.total_score, ev.feedback, ev.criteria_scores_json, ev.graded_at
+            FROM exams e
+            LEFT JOIN exam_submissions s ON (s.exam_id = e.id AND s.student_id = ?)
+            LEFT JOIN evaluations ev ON s.id = ev.submission_id
+            WHERE e.course_id = ?
+            ORDER BY e.exam_type DESC
+        """, (student_id, cid))
+        exam_rows = cursor.fetchall()
 
-        if exam_type == "Midterm":
-            courses_map[cid]["midterm"] = exam_data
-        elif exam_type == "Final":
-            courses_map[cid]["final"] = exam_data
+        for er in exam_rows:
+            etype = er["exam_type"]
+            is_revealed = (er["exam_status"] == "revealed_and_distributed")
+            has_submission = (er["submission_id"] is not None)
+
+            if is_revealed:
+                status_label = "Nəticə Açıqlandı"
+            elif er["total_score"] is not None:
+                status_label = "Yoxlanılıb (Açıqlanma gözləyir)"
+            elif has_submission:
+                status_label = "Vərəq Təhvil Verilib (Yoxlanılır)"
+            else:
+                status_label = "İmtahan vərəqi gözlənilir"
+
+            exam_data = {
+                "exam_id": er["exam_id"],
+                "exam_title": er["exam_title"],
+                "exam_type": etype,
+                "max_score": er["max_score"],
+                "status": er["exam_status"],
+                "status_label_az": status_label,
+                "has_submission": has_submission,
+                "is_revealed": is_revealed,
+                "file_name": er["file_name"] if has_submission else None,
+                "submission_date": er["submission_date"] if has_submission else None,
+                "total_score": er["total_score"] if is_revealed else None,
+                "feedback": er["feedback"] if is_revealed else None,
+                "criteria_scores": json.loads(er["criteria_scores_json"]) if (is_revealed and er["criteria_scores_json"]) else None,
+                "graded_at": er["graded_at"] if is_revealed else None,
+            }
+
+            if is_revealed and er["total_score"] is not None:
+                total_gpa_score += float(er["total_score"])
+                graded_count += 1
+
+            if etype == "Midterm":
+                course_obj["midterm"] = exam_data
+            elif etype == "Final":
+                course_obj["final"] = exam_data
+
+        courses_list.append(course_obj)
+
+    conn.close()
 
     avg_score = round(total_gpa_score / graded_count, 1) if graded_count > 0 else 0.0
 
     return {
         "student_id": student_id,
-        "courses": list(courses_map.values()),
+        "student_name": student["full_name"],
+        "group_id": student["group_id"],
+        "group_name": student["group_name"] or "Təyin edilməyib",
+        "group_faculty": student["group_faculty"] or "Kompüter Elmləri",
+        "courses": courses_list,
         "summary": {
-            "enrolled_courses_count": len(courses_map),
+            "enrolled_courses_count": len(courses_list),
             "graded_exams_count": graded_count,
             "average_revealed_score": avg_score
         }
@@ -712,7 +915,7 @@ def seed_impression(course_id: int, student_id: int, activity_tag: str, prior_im
 
 
 def seed_initial_data():
-    """Seed comprehensive initial demo data for university roles."""
+    """Seed comprehensive demo data for university roles, groups, courses, and accounts."""
     init_db()
 
     conn = get_db_connection()
@@ -720,11 +923,14 @@ def seed_initial_data():
     cursor.execute("SELECT COUNT(*) as cnt FROM users")
     if cursor.fetchone()["cnt"] > 0:
         conn.close()
-        return  # already seeded
+        return
     conn.close()
 
-    # 1. Create Demo Users
-    # Tyutor
+    # 1. Create Student Groups
+    g1_id = create_student_group("Qrup-101", "Kompüter Mühəndisliyi - 1-ci kurs")
+    g2_id = create_student_group("Qrup-202", "İnformasiya Texnologiyaları - 2-ci kurs")
+
+    # 2. Create Tutor and Teacher
     tutor_id = create_user(
         email="tyutor@univer.edu.az",
         password_raw="tyutor123*",
@@ -733,7 +939,6 @@ def seed_initial_data():
         department="Tədris və İmtahan Şöbəsi"
     )
 
-    # Müəllim
     teacher_id = create_user(
         email="muellim@univer.edu.az",
         password_raw="muellim123*",
@@ -742,163 +947,127 @@ def seed_initial_data():
         department="Kompüter Mühəndisliyi Kafedrası"
     )
 
-    # Tələbələr
+    # 3. Create Students (Provisioned)
+    # Student 1: Established student (already changed password)
     s1_id = create_user(
         email="ku312313@univer.edu.az",
         password_raw="elekber123499*",
         full_name="Ələkbər Sadıqov",
         role="student",
-        department="İnformasiya Texnologiyaları"
+        department="Kompüter Mühəndisliyi",
+        group_id=g1_id,
+        must_change_password=False
     )
 
+    # Student 2: Newly provisioned student by tutor with initial password -> MUST CHANGE PASSWORD ON FIRST LOGIN!
     s2_id = create_user(
+        email="telebe.yeni@univer.edu.az",
+        password_raw="start1234*",
+        full_name="Murad Hüseynov",
+        role="student",
+        department="Kompüter Mühəndisliyi",
+        group_id=g1_id,
+        must_change_password=True,
+        initial_password="start1234*"
+    )
+
+    # Student 3 & 4
+    s3_id = create_user(
         email="aytac.h@univer.edu.az",
         password_raw="telebe123*",
         full_name="Aytac Həsənova",
         role="student",
-        department="İnformasiya Texnologiyaları"
+        department="Kompüter Mühəndisliyi",
+        group_id=g1_id,
+        must_change_password=False
     )
 
-    s3_id = create_user(
+    s4_id = create_user(
         email="kamran.v@univer.edu.az",
         password_raw="telebe123*",
         full_name="Kamran Vəliyev",
         role="student",
-        department="Kompüter Elmləri"
+        department="Kompüter Mühəndisliyi",
+        group_id=g1_id,
+        must_change_password=False
     )
 
-    s4_id = create_user(
-        email="nigar.q@univer.edu.az",
-        password_raw="telebe123*",
-        full_name="Nigar Qasımova",
-        role="student",
-        department="Kompüter Elmləri"
-    )
+    # 4. Group Courses (All belonging to Qrup-101)
+    # Course 1: Riyazi Analiz
+    c_math = create_course("MATH101", "Riyazi Analiz", "2026 Payız", tutor_id, teacher_id, group_id=g1_id)
+    # Course 2: Diskret Riyaziyyat
+    c_disc = create_course("MATH102", "Diskret Riyaziyyat", "2026 Payız", tutor_id, teacher_id, group_id=g1_id)
+    # Course 3: Alqoritmlər və Məlumat Strukturları
+    c_algo = create_course("CS101", "Alqoritmlər və Məlumat Strukturları", "2026 Payız", tutor_id, teacher_id, group_id=g1_id)
+    # Course 4: Akademik Xarici Dil
+    c_lang = create_course("LANG101", "Akademik Xarici Dil", "2026 Payız", tutor_id, teacher_id, group_id=g1_id)
 
-    # 2. Create Courses
-    c1_id = create_course(
-        code="CS201",
-        title="Alqoritmlər və Məlumat Strukturları",
-        semester="2026 Payız",
-        tutor_id=tutor_id,
-        teacher_id=teacher_id
-    )
+    # Course for Qrup-202 (demonstrating group isolation)
+    c_db = create_course("CS304", "Verilənlər Bazasının İdarəedilməsi", "2026 Payız", tutor_id, teacher_id, group_id=g2_id)
 
-    c2_id = create_course(
-        code="CS304",
-        title="Verilənlər Bazasının İdarəedilməsi Sistemləri",
-        semester="2026 Payız",
-        tutor_id=tutor_id,
-        teacher_id=teacher_id
-    )
-
-    # 3. Create Rubrics and Exams
-    rubric_cs201 = [
-        {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "description": "Tələbənin təklif etdiyi alqoritmin riyazi və struktur tamlığı"},
-        {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "description": "Təmiz arxitektura, dəyişənlərin adlandırılması və modulluq"},
-        {"name": "Asimptotik Mürəkkəblik (Big-O)", "max_points": 30, "description": "Vaxt və yaddaş sərfiyyatının düzgün analizi"}
+    # 5. Rubrics & Exams
+    rubric_cs = [
+        {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "description": "Tələbənin həllinin riyazi və məntiqi tamlığı"},
+        {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "description": "Təmiz arxitektura, dəyişənlərin adlandırılması"},
+        {"name": "Asimptotik Mürəkkəblik (Big-O)", "max_points": 30, "description": "Vaxt və yaddaş sərfiyyatının analizi"}
     ]
 
-    rubric_cs304 = [
-        {"name": "Relasiya Sxemi və Normallaşdırma (3NF/BCNF)", "max_points": 35, "description": "Cədvəllər arası əlaqələr və anomalilərin qarşısının alınması"},
-        {"name": "Kompleks SQL / İndeksləmə Taktikası", "max_points": 35, "description": "JOIN əməliyyatları, aqreqasiyalar və indeks optimizasiyası"},
-        {"name": "ACID Xassələri və Tranzaksiya İdarəetməsi", "max_points": 30, "description": "İzolyasiya səviyyələri və kilidləmə mexanizmləri"}
+    rubric_math = [
+        {"name": "Teoremlərin İsbati və Aksiomlar", "max_points": 40, "description": "Riyazi isbat addımlarının tamlığı"},
+        {"name": "İnteqral və Diferensial Hesablama", "max_points": 35, "description": "Dəqiq həll nəticəsi"},
+        {"name": "Həndəsi və Funksional Təhlil", "max_points": 25, "description": "Qrafik və funksiya analizi"}
     ]
 
-    # CS201 Midterm (already graded & revealed to students)
-    e1_midterm = create_exam(
-        course_id=c1_id,
-        title="CS201 Aralıq İmtahanı (Midterm)",
-        exam_type="Midterm",
-        max_score=100.0,
-        rubric=rubric_cs201
-    )
+    # CS101 Midterm (Graded & Revealed to Students)
+    e_algo_midterm = create_exam(c_algo, "CS101 Aralıq İmtahanı (Midterm)", "Midterm", 100.0, rubric_cs)
 
-    # CS201 Final (submitted, currently assigned to teacher for blind grading)
-    e1_final = create_exam(
-        course_id=c1_id,
-        title="CS201 Yekun İmtahanı (Final)",
-        exam_type="Final",
-        max_score=100.0,
-        rubric=rubric_cs201
-    )
-    update_exam_status(e1_final, "assigned_to_teacher")
+    # CS101 Final (Assigned to Teacher, in blind grading queue)
+    e_algo_final = create_exam(c_algo, "CS101 Yekun İmtahanı (Final)", "Final", 100.0, rubric_cs)
+    update_exam_status(e_algo_final, "assigned_to_teacher")
 
-    # CS304 Midterm (graded by teacher, waiting for tutor to reveal and distribute)
-    e2_midterm = create_exam(
-        course_id=c2_id,
-        title="CS304 Aralıq İmtahanı (Midterm)",
-        exam_type="Midterm",
-        max_score=100.0,
-        rubric=rubric_cs304
-    )
-    update_exam_status(e2_midterm, "graded")
+    # MATH101 Midterm (Graded by Teacher, waiting for tutor reveal)
+    e_math_midterm = create_exam(c_math, "MATH101 Aralıq İmtahanı (Midterm)", "Midterm", 100.0, rubric_math)
+    update_exam_status(e_math_midterm, "graded")
 
-    # 4. Generate mock physical exam files
-    mock_files = {}
+    # 6. Sample Physical Exam Sheets
     samples_dir = UPLOAD_DIR / "samples"
     os.makedirs(samples_dir, exist_ok=True)
 
-    def write_sample_exam_file(filename: str, content: str) -> str:
+    def write_sample(filename: str, content: str) -> str:
         filepath = samples_dir / filename
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(content)
         return str(filepath)
 
-    f1 = write_sample_exam_file(
-        "CS201_Midterm_Paper_S1.pdf",
+    f1 = write_sample(
+        "CS101_Midterm_Paper_S1.pdf",
         "=== BAKI DÖVLƏT UNİVERSİTETİ / İMTAHAN VƏRƏQİ ===\n"
-        "Fənn: CS201 Alqoritmlər və Məlumat Strukturları\n"
-        "Sual 1: Qırmızı-Qara Ağaclar (Red-Black Trees) balansı və rotasiya addımları.\n"
-        "Həll: Sol və sağ rotasiyalar ətraflı qrafiklərlə təsvir edilib. Vaxt mürəkkəbliyi O(log n).\n"
-        "Sual 2: Dynamic Programming - Ən uzun artan ardıcıllıq (LIS).\n"
-        "Həll: O(n log n) binar axtarış optimizasiyası ilə yazılmışdır."
+        "Fənn: CS101 Alqoritmlər və Məlumat Strukturları (Qrup-101)\n"
+        "Sual 1: Red-Black Trees balanslaşdırma və rotasiya qaydaları.\n"
+        "Həll: O(log n) axtarış və dinamik balans rotasiyaları mükəmməl çəkilib.\n"
+        "Sual 2: Dinamik Proqramlaşdırma (LIS).\n"
+        "Həll: O(n log n) binar axtarış modeli tətbiq olunub."
     )
-    f2 = write_sample_exam_file(
-        "CS201_Midterm_Paper_S2.pdf",
-        "=== İMTAHAN VƏRƏQİ ===\n"
-        "Fənn: CS201 Alqoritmlər\n"
-        "Sual 1: Ağac rotasiyaları qismən düzgün izah olunub.\n"
-        "Sual 2: Dinamik proqramlaşdırma həlli O(n^2) mürəkkəblikdə işlənib."
-    )
-    f3 = write_sample_exam_file(
-        "CS201_Midterm_Paper_S3.pdf",
-        "=== İMTAHAN VƏRƏQİ ===\n"
-        "Fənn: CS201 Alqoritmlər\n"
-        "Sual 1: Rotasiya qaydaları dəqiqdir.\n"
-        "Sual 2: Dinamik proqramlaşdırma matris həlli yazılıb."
-    )
-    f4 = write_sample_exam_file(
-        "CS201_Midterm_Paper_S4.pdf",
-        "=== İMTAHAN VƏRƏQİ ===\n"
-        "Fənn: CS201 Alqoritmlər\n"
-        "Sual 1: Binar axtarış ağacı balanslaşdırma izahatı.\n"
-        "Sual 2: Rekursiv həll və memoization nümunəsi."
-    )
+    f2 = write_sample("CS101_Midterm_Paper_S2.pdf", "CS101 Aralıq İmtahanı - Ağaclar və Dinamik Proqramlaşdırma həlli")
+    f3 = write_sample("CS101_Midterm_Paper_S3.pdf", "CS101 Aralıq İmtahanı - Qraf həlləri və binar axtarış")
+    f4 = write_sample("CS101_Midterm_Paper_S4.pdf", "CS101 Aralıq İmtahanı - Rekursiv və iterativ alqoritmlər")
 
-    # 5. Seed Prior Impressions (for Fairness & Bias Analytics)
-    # Ələkbər Sadıqov (Quiet student, high technical skill): prior impression low (62) because he doesn't speak much
-    seed_impression(c1_id, s1_id, "Sakit / Az iştirak edən", 62.0, "Dərslərdə çox sakitdir, suallara nadir hallarda cavab verir.")
-    # Aytac Həsənova (Quiet student): prior impression 68
-    seed_impression(c1_id, s2_id, "Sakit / Az iştirak edən", 68.0, "Sakit tələbədir, lakin tapşırıqları vaxtında verir.")
-    # Kamran Vəliyev (Outspoken student, active speaker in class): prior impression high (90)
-    seed_impression(c1_id, s3_id, "Fəal / Çox danışan", 90.0, "Dərs boyu fəaldır, daim müzakirələrdə öndədir.")
-    # Nigar Qasımova (Medium activity): prior impression 75
-    seed_impression(c1_id, s4_id, "Orta fəallıq", 75.0, "Orta dərəcədə fəallıq göstərir.")
+    # Prior impressions for Fairness/Bias detection
+    seed_impression(c_algo, s1_id, "Sakit / Az iştirak edən", 62.0, "Dərslərdə çox sakitdir.")
+    seed_impression(c_algo, s3_id, "Sakit / Az iştirak edən", 68.0, "Sakit tələbədir.")
+    seed_impression(c_algo, s4_id, "Fəal / Çox danışan", 90.0, "Dərsdə daim danışır.")
 
-    # 6. Create Submissions for CS201 Midterm
-    sub1 = create_submission(e1_midterm, s1_id, "CS201_Midterm_Paper_S1.pdf", f1, "pdf", "Red-Black Tree rotasiyaları və LIS O(n log n) həlli")
-    sub2 = create_submission(e1_midterm, s2_id, "CS201_Midterm_Paper_S2.pdf", f2, "pdf", "Ağac rotasiyaları və O(n^2) DP həlli")
-    sub3 = create_submission(e1_midterm, s3_id, "CS201_Midterm_Paper_S3.pdf", f3, "pdf", "Dinamik proqramlaşdırma matris həlli")
-    sub4 = create_submission(e1_midterm, s4_id, "CS201_Midterm_Paper_S4.pdf", f4, "pdf", "Rekursiv həll və memoization nümunəsi")
+    # Submissions for CS101 Midterm
+    sub1 = create_submission(e_algo_midterm, s1_id, "CS101_Midterm_Paper_S1.pdf", f1, "pdf", "Red-Black Trees və LIS O(n log n)")
+    sub3 = create_submission(e_algo_midterm, s3_id, "CS101_Midterm_Paper_S3.pdf", f3, "pdf", "Dinamik DP həlli")
+    sub4 = create_submission(e_algo_midterm, s4_id, "CS101_Midterm_Paper_S4.pdf", f4, "pdf", "Rekursiv alqoritm izahı")
 
-    # 7. Teacher Grades CS201 Midterm under ANONYMOUS rubric:
-    # Notice: Ələkbər (sub1) gets 95.0 because the code and algorithm logic was brilliant!
-    # Kamran (sub3) gets 74.0 because the theoretical proof was lacking, despite his outspoken persona!
+    # Teacher Grades under ANONYMOUS rubric:
+    # Notice: Ələkbər (sub1) gets 95.0 because the technical solution is brilliant!
     save_or_update_evaluation(
         sub1["id"], teacher_id,
         [
-            {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "points": 39, "comment": "Mükəmməl riyazi isbat və rotasiya alqoritmi"},
+            {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "points": 39, "comment": "Mükəmməl riyazi isbat"},
             {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "points": 28, "comment": "Təmiz arxitektura"},
             {"name": "Asimptotik Mürəkkəblik (Big-O)", "max_points": 30, "points": 28, "comment": "O(n log n) optimal yanaşma"}
         ],
@@ -906,17 +1075,17 @@ def seed_initial_data():
     )
 
     save_or_update_evaluation(
-        sub2["id"], teacher_id,
+        sub3["id"], teacher_id,
         [
-            {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "points": 32, "comment": "Düzgündür, lakin kənar hallar nəzərə alınmayıb"},
-            {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "points": 24, "comment": "Struktur aydındır"},
-            {"name": "Asimptotik Mürəkkəblik (Big-O)", "max_points": 30, "points": 22, "comment": "O(n^2) daha da optimallaşdırıla bilərdi"}
+            {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "points": 34, "comment": "Yaxşı həll"},
+            {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "points": 26, "comment": "Səliqəli kod"},
+            {"name": "Asimptotik Mürəkkəblik (Big-O)", "max_points": 30, "points": 25, "comment": "Düzgün hesablanıb"}
         ],
-        "Yaxşı nəticə, lakin mürəkkəblik analizində xırda səhvlər var."
+        "Gözəl həll və səliqəli yazı."
     )
 
     save_or_update_evaluation(
-        sub3["id"], teacher_id,
+        sub4["id"], teacher_id,
         [
             {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "points": 28, "comment": "Bəzi addımlar buraxılıb"},
             {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "points": 24, "comment": "Normal"},
@@ -925,51 +1094,38 @@ def seed_initial_data():
         "Praktik həll var, amma alqoritm isbatı zəifdir."
     )
 
+    # Reveal & Distribute CS101 Midterm
+    reveal_and_distribute_exam_grades(e_algo_midterm, tutor_id)
+
+    # Submissions for CS101 Final (Waiting for teacher in anonymous queue)
+    f_final_1 = write_sample("CS101_Final_Paper_S1.pdf", "CS101 Yekun İmtahan İşi - Qraf alqoritmləri, Dijkstra və A* həlləri")
+    f_final_2 = write_sample("CS101_Final_Paper_S2.pdf", "CS101 Yekun İmtahan İşi - Prim və Kruskal MST alqoritmləri")
+    create_submission(e_algo_final, s1_id, "CS101_Final_Paper_S1.pdf", f_final_1, "pdf", "Dijkstra və A* optimal yol")
+    create_submission(e_algo_final, s2_id, "CS101_Final_Paper_S2.pdf", f_final_2, "pdf", "Prim və Kruskal MST")
+
+    # Submissions for MATH101 Midterm (Graded, waiting for tutor reveal)
+    f_math_1 = write_sample("MATH101_Midterm_Paper_S1.pdf", "MATH101 Aralıq İmtahan İşi - Teylor sırası və qeyri-müəyyən inteqral")
+    sub_math1 = create_submission(e_math_midterm, s1_id, "MATH101_Midterm_Paper_S1.pdf", f_math_1, "pdf", "Teylor çoxhədlisi və inteqral həlləri")
     save_or_update_evaluation(
-        sub4["id"], teacher_id,
+        sub_math1["id"], teacher_id,
         [
-            {"name": "Alqoritm Məntiqi və Düzgünlük", "max_points": 40, "points": 34, "comment": "Kifayət qədər yaxşı məntiq"},
-            {"name": "Kod və Struktur Keyfiyyəti", "max_points": 30, "points": 26, "comment": "Yaxşı üslub"},
-            {"name": "Asimptotik Mürəkkəblik (Big-O)", "max_points": 30, "points": 25, "comment": "Düzgün hesablanıb"}
+            {"name": "Teoremlərin İsbati və Aksiomlar", "max_points": 40, "points": 38, "comment": "Dəqiq isbat"},
+            {"name": "İnteqral və Diferensial Hesablama", "max_points": 35, "points": 33, "comment": "Hesablama düzgündür"},
+            {"name": "Həndəsi və Funksional Təhlil", "max_points": 25, "points": 24, "comment": "Qrafik analizi tamdır"}
         ],
-        "Gözəl həll və səliqəli yazı."
+        "Riyazi analiz üzrə nümunəvi imtahan işi."
     )
 
-    # 8. Reveal and Distribute CS201 Midterm grades!
-    reveal_and_distribute_exam_grades(e1_midterm, tutor_id)
-
-    # 9. Create Submissions for CS201 Final (Waiting for teacher to grade)
-    f_final_1 = write_sample_exam_file("CS201_Final_Paper_S1.pdf", "CS201 Yekun İmtahan İşi - Qraf alqoritmləri, Dijkstra və A* həlləri")
-    f_final_2 = write_sample_exam_file("CS201_Final_Paper_S2.pdf", "CS201 Yekun İmtahan İşi - Prim və Kruskal MST alqoritmləri")
-    f_final_3 = write_sample_exam_file("CS201_Final_Paper_S3.pdf", "CS201 Yekun İmtahan İşi - Şəbəkə axınları (Ford-Fulkerson)")
-    create_submission(e1_final, s1_id, "CS201_Final_Paper_S1.pdf", f_final_1, "pdf", "Dijkstra və A* optimal yol axtarışı")
-    create_submission(e1_final, s2_id, "CS201_Final_Paper_S2.pdf", f_final_2, "pdf", "Prim və Kruskal MST tətbiqi")
-    create_submission(e1_final, s3_id, "CS201_Final_Paper_S3.pdf", f_final_3, "pdf", "Ford-Fulkerson şəbəkə axını")
-
-    # 10. Create Submissions for CS304 Midterm (Teacher already evaluated, waiting for tutor reveal)
-    f_db_1 = write_sample_exam_file("CS304_Midterm_Paper_S1.pdf", "CS304 Aralıq İmtahan İşi - BCNF dekompozisiyası və İndeks skanları")
-    sub_db1 = create_submission(e2_midterm, s1_id, "CS304_Midterm_Paper_S1.pdf", f_db_1, "pdf", "BCNF normallaşdırması və B-Tree indeks analizi")
-    save_or_update_evaluation(
-        sub_db1["id"], teacher_id,
-        [
-            {"name": "Relasiya Sxemi və Normallaşdırma (3NF/BCNF)", "max_points": 35, "points": 34, "comment": "Dekompozisiya mükəmməldir"},
-            {"name": "Kompleks SQL / İndeksləmə Taktikası", "max_points": 35, "points": 33, "comment": "İndeks seçimi düzgündür"},
-            {"name": "ACID Xassələri və Tranzaksiya İdarəetməsi", "max_points": 30, "points": 28, "comment": "İzolyasiya səviyyələri dəqiqdir"}
-        ],
-        "Verilənlər bazası arxitekturası üzrə nümunəvi imtahan işi."
-    )
-    seed_impression(c2_id, s1_id, "Sakit / Az iştirak edən", 65.0, "Dərsdə sakitdir.")
-
-    # Send initial welcoming notifications
+    # Notifications
     create_notification(
         tutor_id,
-        "Sistemə Xoş Gəlmisiniz",
-        "BlindGrade AZ Portalına xoş gəlmisiniz. Tyutor səlahiyyətləri ilə imtahan vərəqlərini anonimləşdirə və nəticələri tələbələrə çatdıra bilərsiniz.",
+        "Portal Hazırdır",
+        "Qrup-101 tələbələri və fənləri uğurla sistemə daxil edildi. Tələbə hesablarını idarə edə bilərsiniz.",
         "system"
     )
     create_notification(
-        teacher_id,
-        "Yeni Anonim Yoxlama Növbəsi",
-        "CS201 Final imtahanı üzrə anonim vərəqlər yoxlama növbənizə daxil edildi. Tələbə adları qapalı saxlanılır.",
-        "assignment"
+        s2_id,
+        "Şəxsi Hesabınız Açıldı",
+        "Tyutor tərəfindən şəxsi tələbə kabinetiniz açıldı. Təhlükəsizlik məqsədilə ilk girişdə şəxsi şifrənizi təyin edin.",
+        "system"
     )

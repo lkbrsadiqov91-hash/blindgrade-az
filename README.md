@@ -1,27 +1,32 @@
-# BlindGrade AZ - Universitet Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portalı
+# BlindGrade AZ - Universitet Qrup Tədris, Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portalı
 
-**BlindGrade AZ** universitetlər üçün hazırlanmış çoxrollu imtahan, anonim yoxlama və nəticə idarəetmə portalıdır (Blackboard və Canvas rahatlığında). Sistem müəllimin subyektiv tələbə rəyini, auditoriya davranışından asılılığı və halo effektini tamamilə aradan qaldırmaq üçün tələbə işlərini unikal kriptoqrafik anonim kodlarla (**ANON-XXXX**) şifrələyir, çəkili rubrik meyarları üzrə obyektiv qiymətləndirir və tyutor təsdiqindən sonra nəticələri hər bir tələbənin şəxsi kabinetinə və bildiriş qutusuna çatdırır.
+**BlindGrade AZ** universitetlər üçün hazırlanmış çoxrollu imtahan, tələbə qrupları, anonim yoxlama və nəticə idarəetmə portalıdır (Blackboard və Canvas rahatlığında). Sistem tədris prosesini qruplar və fənlər üzrə təşkil edir, tələbələrə tyutor tərəfindən ilkin şifrəli hesablar təyin edir (ilk girişdə məcburi şifrə dəyişməsi ilə), imtahan işlərini unikal kriptoqrafik anonim kodlarla (**ANON-XXXX**) şifrələyir, çəkili rubrik meyarları üzrə obyektiv qiymətləndirir və tyutor təsdiqindən sonra nəticələri hər bir tələbənin şəxsi kabinetinə və bildiriş qutusuna çatdırır.
 
 ---
 
 ## 🌟 Əsas Xüsusiyyətlər
 
-1. **Şəxsi Hesablar və Ciddi Giriş İzolyasiyası (E-poçt + Parol)**:
-   - Hər bir **Tyutor**, **Müəllim** və **Tələbə** öz şəxsi e-poçt və şifrəsi ilə (`hashlib.pbkdf2_hmac` və `salted sha256` şifrələməsi) daxil olur.
-   - **Tələbə** yalnız öz şəxsi kabinetini, fənlərini, **Midterm** və **Final** ballarını, rubrik təhlilini və bildirişlərini görür; heç vaxt digər tələbənin məlumatını və ya anonim kodlarını görə bilməz.
-   - **Müəllim** yalnız ona təyin edilmiş anonim imtahan vərəqlərini görür; tələbələrin adları, soyadları və e-poçtları müəllimdən tamamilə gizlədilir.
-   - **Tyutor** imtahan prosesini koordinasiya edir, vərəqləri yükləyir, anonim kodlar təyin edir, yoxlama bitdikdən sonra nəticələri açır və tələbələrə çatdırır.
+1. **Qrup Tədris İdarəetməsi və Tyutor Tərəfindən Hesabların Açılması**:
+   - **Tələbə Qrupları**: Tyutor akademik qruplar yaradır (məsələn: `Qrup-101`, `Qrup-202`) və həmin qrupa aid olan bütün tədris fənlərini əlavə edir (məsələn: *Riyazi Analiz*, *Diskret Riyaziyyat*, *Alqoritmlər və Məlumat Strukturları*, *Akademik Xarici Dil*).
+   - **İlkin Şifrə və Hesab Təyini**: Tyutor tələbələr üçün şəxsi e-poçt hesabı və ilkin şifrə təyin edir. Hesab `must_change_password = True` kimi qeyd olunur.
+   - **İlk Girişdə Məcburi Şifrə Dəyişməsi**: Tələbə tyutorun verdiyi ilkin şifrə ilə sistemə daxil olduqda, sistem avtomatik olaraq məcburi şifrə dəyişmə modalını açır. Tələbə öz yeni daimi şifrəsini təyin etdikdən sonra şəxsi kabinetinə tam giriş əldə edir.
 
-2. **Tam Universitet İmtahan İş Axını**:
-   - **Tyutor Kabineti**: Fənn və imtahan (**Midterm** və ya **Final**) yaradılması, tələbə vərəqlərinin (.pdf / şəkil) yüklənməsi, unikal `ANON-XXXX` kodunun generasiyası, müəllimin növbəsinə göndərilməsi və sonda "Aç və Tələbələrə Çatdır" əməliyyatı.
+2. **Şəxsi Hesablar və Ciddi Giriş İzolyasiyası**:
+   - Hər bir **Tyutor**, **Müəllim** və **Tələbə** öz şəxsi e-poçtu və şifrəsi ilə (`hashlib.pbkdf2_hmac` və `salted sha256` şifrələnməsi) daxil olur.
+   - **Tələbə**: Yalnız öz qrupunun fənlərini, **Midterm** və **Final** ballarını, rubrik təhlilini və bildirişlərini görür; heç vaxt digər tələbələrin şəxsi məlumatlarını və ya anonim kodlarını görə bilməz.
+   - **Müəllim**: Yalnız ona təyin edilmiş anonim imtahan vərəqlərini (`ANON-XXXX`) görür; tələbələrin adları, soyadları və e-poçtları müəllimdən tamamilə gizlədilir.
+   - **Tyutor**: Bütün imtahan prosesini koordinasiya edir, vərəqləri yükləyir, anonim kodlar təyin edir, yoxlama bitdikdən sonra nəticələri açır və tələbələrə çatdırır.
+
+3. **Tam Universitet İmtahan və Anonim Rubrik İş Axını**:
+   - **Tyutor Kabineti**: Qrupların idarəsi, fənn və imtahan (**Midterm** və ya **Final**) yaradılması, tələbə vərəqlərinin (.pdf / şəkil) yüklənməsi, unikal `ANON-XXXX` kodunun generasiyası, müəllimin növbəsinə göndərilməsi və sonda "Aç və Tələbələrə Çatdır" əməliyyatı.
    - **Müəllim Kabineti**: Anonim vərəqlərin nəzərdən keçirilməsi, çəkili rubrik meyarları (məs: Alqoritm məntiqi, Kod strukturu, Big-O mürəkkəbliyi) üzrə balların təyini, rəy yazılması və təsdiqlənməsi.
-   - **Tələbə Kabineti**: Fərdi fənn kartları, **Midterm** və **Final** imtahanları üzrə toplanmış ballar, rubrik meyarları üzrə detal bölgü və real vaxt bildirişləri.
+   - **Tələbə Kabineti**: Qrupa aid bütün fənlər üzrə kartlar, **Midterm** və **Final** imtahanları üzrə toplanmış ballar, rubrik meyarları üzrə detal bölgü və real vaxt bildirişləri.
 
-3. **Qərəzsizlik və Obyektivlik Analitikası (Fairness & Bias Analytics)**:
+4. **Qərəzsizlik və Obyektivlik Analitikası (Fairness & Bias Analytics)**:
    - Anonim imtahan nəticələri açıldıqdan sonra sistem tələbələrin auditoriyadakı fəallıq dərəcəsi (sakit/az iştirak edən vs fəal/çox danışan) ilə obyektiv rubrik ballarını müqayisə edir.
    - Dərslərdə sakit olan lakin güclü biliyə malik tələbələrin anonim qiymətləndirmə nəticəsində qazandığı obyektiv bal artımını (`+Delta`) və halo effektinin aradan qalxmasını vizual qrafiklərlə göstərir.
 
-4. **PWA (Progressive Web App) Quraşdırma Dəstəyi**:
+5. **PWA (Progressive Web App) Quraşdırma Dəstəyi**:
    - Brauzerdə və ya mobil telefonda yuxarı paneldə yerləşən **"📲 Tətbiqi Yüklə"** düyməsi vasitəsilə kompüterə və ya telefona yerli tətbiq kimi quraşdırıla bilir (`manifest.json` və `sw.js` servisi ilə).
 
 ---
@@ -30,12 +35,12 @@
 
 Portalın daxil olma səhifəsində 1-kliklə daxil olmaq üçün hazır nümunəvi hesablar təqdim olunur:
 
-| Rol | Ad və Soyad | Universitet E-poçtu | Şifrə | Təsvir |
-| :--- | :--- | :--- | :--- | :--- |
-| **Tyutor** | Leyla Məmmədova | `tyutor@univer.edu.az` | `tyutor123*` | İmtahan koordinatoru, vərəqləri anonimləşdirir və nəticələri paylayır |
-| **Müəllim** | Prof. Dr. Rəşad Əliyev | `muellim@univer.edu.az` | `muellim123*` | Yalnız `ANON-XXXX` kodlu vərəqləri görür və rubriklə yoxlayır |
-| **Tələbə** | Ələkbər Sadıqov | `ku312313@univer.edu.az` | `elekber123499*` | Şəxsi kabinetində Midterm və Final ballarını və rəyləri görür |
-| **Tələbə 2** | Aytac Həsənova | `aytac.h@univer.edu.az` | `telebe123*` | Digər tələbənin fərdi kabineti (məxfilik izolyasiyası) |
+| Rol | Ad və Soyad / Qrup | Universitet E-poçtu | Şifrə | Şifrə Vəziyyəti | Test Təsviri |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Tələbə (Yeni)** | Murad Hüseynov (`Qrup-101`) | `telebe.yeni@univer.edu.az` | `start1234*` | ⚠️ **İlkin Şifrə (Dəyişmə tələb olunur)** | **İlk girişdə məcburi şifrə dəyişmə axınını test etmək üçün** |
+| **Tələbə** | Ələkbər Sadıqov (`Qrup-101`) | `ku312313@univer.edu.az` | `elekber123499*` | ✅ Şəxsi şifrə təsdiqlənib | Qrup-101-in bütün 4 fənnini, Midterm və Final ballarını və rəyləri görür |
+| **Tyutor** | Leyla Məmmədova | `tyutor@univer.edu.az` | `tyutor123*` | ✅ Şəxsi şifrə təsdiqlənib | Qrup yaradır, tələbə hesabı açır, vərəqləri anonimləşdirir və nəticələri paylayır |
+| **Müəllim** | Prof. Dr. Rəşad Əliyev | `muellim@univer.edu.az` | `muellim123*` | ✅ Şəxsi şifrə təsdiqlənib | Yalnız `ANON-XXXX` kodlu vərəqləri görür və rubriklə yoxlayır |
 
 ---
 
@@ -59,7 +64,7 @@ Brauzerinizdə daxil olun: **`http://127.0.0.1:8000`**
 
 ## 🧪 Avtomatlaşdırılmış Testlərin İcrası
 
-Layihədə şifrələmə, anonimlik, məlumatların izolyasiyası, rubrik hesabı və iş axınını yoxlayan tam test dəsti mövcuddur:
+Layihədə şifrələmə, anonimlik, məlumatların izolyasiyası, qrup idarəetməsi, ilkin şifrə dəyişməsi və rubrik iş axınını yoxlayan 13 avtomatlaşdırılmış test mövcuddur:
 
 ```bash
 # Python sintaksis yoxlaması
@@ -75,22 +80,22 @@ python -m unittest discover -s tests -v
 
 ```text
 blindgrade-az/
-├── config.py                 # Konfiqurasiya, yollar, rollar və Azərbaycan dilində statuslar
-├── auth.py                   # PBKDF2 parol şifrələnməsi, HMAC tokenlər və rol yoxlanışı
+├── config.py                 # Konfiqurasiya, yollar, rollar və statuslar
+├── auth.py                   # PBKDF2 parol şifrələnməsi, HMAC tokenlər və icazə asılılıqları
 ├── anonymizer.py             # ANON-XXXX generasiyası, müəllim maskalama və qərəzsizlik analitikası
-├── database.py               # SQLite verilənlər bazası, cədvəllər, iş axını və ilkin seed məlumatları
-├── main.py                   # FastAPI REST API servisləri, fayl yükləmə və PWA marşrutları
+├── database.py               # SQLite verilənlər bazası, qruplar, fənlər, tələbə hesabları və seed məlumatları
+├── main.py                   # FastAPI REST API servisləri, ilkin şifrə dəyişmə və PWA marşrutları
 ├── static/
-│   ├── index.html            # Azərbaycan dilində tam veb portal interfeysi
-│   ├── styles.css            # Blackboard estetikası, responsiv kartlar və analitika qrafikləri
-│   ├── app.js                # SPA məntiqi, PWA quraşdırma hadisələri, rubrik kalkulyatoru
+│   ├── index.html            # Azərbaycan dilində Blackboard tipli qrup və tələbə portalı
+│   ├── styles.css            # Müasir akademik LMS stilləri, responsiv cədvəllər və analitika qrafikləri
+│   ├── app.js                # SPA məntiqi, məcburi şifrə dəyişmə modalı, qrup idarəsi, rubrik kalkulyatoru
 │   ├── manifest.json         # PWA tətbiq manifesti
 │   ├── sw.js                 # Service Worker oflayn keşləmə
 │   └── icons/                # 192x192 və 512x512 ölçülü tətbiq ikonları
 ├── tests/
-│   └── test_blindgrade.py    # Şifrələmə, icazə və tam universitet imtahan iş axını testləri
-├── .gitignore                # Keş, mühit və müvəqqəti faylların inkar edilməsi
-└── README.md                 # Azərbaycan dilində layihə sənədləşməsi
+│   └── test_blindgrade.py    # Şifrələmə, qruplar, ilk giriş şifrə dəyişməsi və imtahan iş axını testləri
+├── .gitignore                # Keş, verilənlər bazası və müvəqqəti faylların inkar edilməsi
+└── README.md                 # Layihə sənədləşməsi və istifadəçi bələdçisi
 ```
 
 ---
@@ -99,4 +104,5 @@ blindgrade-az/
 
 - **Anonim Kodların Mühafizəsi**: Tələbə adı və ya identifikatoru heç bir halda müəllim interfeysinə və ya API cavablarına sızmır.
 - **Şəxsi Giriş**: Heç bir tələbə başqa tələbənin fənn və ya imtahan balını oxuya bilməz.
+- **Məcburi Şifrə Dəyişməsi**: Tyutorun verdiyi ilkin şifrə ilə daxil olan istifadəçi öz daimi şifrəsini təyin etmədən şəxsi kabinetə buraxılmır.
 - **İcazəsiz Sorğular**: İcazəsi olmayan rolların və ya anonim istifadəçilərin API sorğuları `401 Unauthorized` və ya `403 Forbidden` status kodu ilə rədd edilir.

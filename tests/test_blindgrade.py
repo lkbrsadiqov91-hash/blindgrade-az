@@ -4,6 +4,9 @@ Covers:
 - Password hashing (PBKDF2-HMAC-SHA256) and tamper-evident tokens
 - Anonymous code generation and data masking for teachers
 - Database models, course/exam creation, and submissions
+- Tutor student group management and group subject provisioning
+- Tutor student provisioning with initial password and mandatory first-login password change
+- Verification that students see all group subjects in personal cabinet
 - End-to-end university workflow:
   1. Tutor uploads exam sheets and generates anonymous codes
   2. Teacher evaluates strictly anonymous submissions using weighted rubric
@@ -138,6 +141,81 @@ class TestBlindGradeAnonymizer(unittest.TestCase):
         self.assertIn("sakit olan tələbələr", analytics["key_insight_az"])
 
 
+class TestBlindGradeGroupsAndProvisioning(unittest.TestCase):
+    def test_group_creation_and_course_assignment(self):
+        # Create group
+        gid = db.create_student_group("Qrup-999", "İnformasiya Təhlükəsizliyi")
+        self.assertIsInstance(gid, int)
+
+        group = db.get_student_group_by_id(gid)
+        self.assertEqual(group["name"], "Qrup-999")
+
+        # Tutor creates course assigned to this group
+        tutor = db.get_user_by_email("tyutor@univer.edu.az")
+        teacher = db.get_user_by_email("muellim@univer.edu.az")
+
+        cid1 = db.create_course("SEC101", "Kriptoqrafiya Əsasları", "2026 Payız", tutor["id"], teacher["id"], group_id=gid)
+        cid2 = db.create_course("SEC102", "Şəbəkə Təhlükəsizliyi", "2026 Payız", tutor["id"], teacher["id"], group_id=gid)
+
+        group_courses = db.list_courses(group_id=gid)
+        self.assertEqual(len(group_courses), 2)
+        course_codes = [c["code"] for c in group_courses]
+        self.assertIn("SEC101", course_codes)
+        self.assertIn("SEC102", course_codes)
+
+    def test_tutor_provision_student_and_mandatory_first_login_password_change(self):
+        # 1. Tutor provisions a student with initial password
+        gid = db.create_student_group("Qrup-TEST", "Kompüter Elmləri")
+        initial_pwd = "tempPassword2026!"
+
+        student_id = db.create_user(
+            email="provisioned_test@univer.edu.az",
+            password_raw=initial_pwd,
+            full_name="Nicat Quliyev",
+            role="student",
+            department="Kompüter Elmləri",
+            group_id=gid,
+            must_change_password=True,
+            initial_password=initial_pwd
+        )
+
+        # 2. Student logs in with initial password
+        login_res = main.login(main.UserLoginRequest(email="provisioned_test@univer.edu.az", password=initial_pwd))
+        self.assertTrue(login_res["success"])
+        self.assertTrue(login_res["must_change_password"])
+
+        # 3. Student performs mandatory first-login password change
+        new_pwd = "MyNewSecretPassword99*"
+        change_req = main.ChangePasswordRequest(new_password=new_pwd, confirm_password=new_pwd)
+        current_user = {"id": student_id, "role": "student"}
+        change_res = main.change_initial_password(change_req, current_user=current_user)
+
+        self.assertTrue(change_res["success"])
+        self.assertFalse(change_res["must_change_password"])
+
+        # 4. Old password must no longer work
+        with self.assertRaises(main.HTTPException):
+            main.login(main.UserLoginRequest(email="provisioned_test@univer.edu.az", password=initial_pwd))
+
+        # 5. New password works and must_change_password is now False
+        login_new = main.login(main.UserLoginRequest(email="provisioned_test@univer.edu.az", password=new_pwd))
+        self.assertTrue(login_new["success"])
+        self.assertFalse(login_new["must_change_password"])
+
+    def test_student_sees_all_group_courses(self):
+        # Established student (Ələkbər Sadıqov in Qrup-101)
+        student = db.get_user_by_email("ku312313@univer.edu.az")
+        cabinet = db.get_student_grades_and_courses(student["id"])
+
+        self.assertEqual(cabinet["group_name"], "Qrup-101")
+        # Qrup-101 has MATH101, MATH102, CS101, LANG101
+        course_codes = [c["course_code"] for c in cabinet["courses"]]
+        self.assertIn("MATH101", course_codes)
+        self.assertIn("MATH102", course_codes)
+        self.assertIn("CS101", course_codes)
+        self.assertIn("LANG101", course_codes)
+
+
 class TestBlindGradeDatabaseAndWorkflow(unittest.TestCase):
     def test_seed_and_demo_accounts_integrity(self):
         # Check Tutor exists
@@ -154,23 +232,30 @@ class TestBlindGradeDatabaseAndWorkflow(unittest.TestCase):
         student = db.get_user_by_email("ku312313@univer.edu.az")
         self.assertIsNotNone(student)
         self.assertEqual(student["role"], "student")
+        self.assertFalse(bool(student["must_change_password"]))
         self.assertTrue(auth.verify_password("elekber123499*", student["password_hash"]))
 
-        # Check courses and exams seeded
-        courses = db.list_courses()
-        self.assertGreaterEqual(len(courses), 2)
+        # Check newly provisioned student (telebe.yeni@univer.edu.az with must_change_password = True)
+        new_student = db.get_user_by_email("telebe.yeni@univer.edu.az")
+        self.assertIsNotNone(new_student)
+        self.assertTrue(bool(new_student["must_change_password"]))
+        self.assertEqual(new_student["initial_password"], "start1234*")
 
-        exams = db.list_exams()
-        self.assertGreaterEqual(len(exams), 2)
+        # Check groups seeded
+        groups = db.list_student_groups()
+        self.assertGreaterEqual(len(groups), 2)
+        group_names = [g["name"] for g in groups]
+        self.assertIn("Qrup-101", group_names)
 
     def test_full_exam_workflow_and_distribution(self):
         # 1. Create a dedicated tutor, teacher, and student
+        gid = db.create_student_group("Qrup-FLOW", "Kompüter Mühəndisliyi")
         tutor_id = db.create_user("workflow_tutor@univer.edu.az", "pass123*", "Tyutor Nərmin", "tutor")
         teacher_id = db.create_user("workflow_teacher@univer.edu.az", "pass123*", "Müəllim Cəmil", "teacher")
-        student_id = db.create_user("workflow_student@univer.edu.az", "pass123*", "Tələbə Elvin", "student")
+        student_id = db.create_user("workflow_student@univer.edu.az", "pass123*", "Tələbə Elvin", "student", group_id=gid)
 
         # 2. Tutor creates course and Midterm exam
-        course_id = db.create_course("CS105", "Kompüter Şəbəkələri", "2026 Payız", tutor_id, teacher_id)
+        course_id = db.create_course("CS105", "Kompüter Şəbəkələri", "2026 Payız", tutor_id, teacher_id, group_id=gid)
         rubric = [
             {"name": "OSI Modeli və Protokollar", "max_points": 50, "description": "L1-L7 səviyyə analizi"},
             {"name": "IP Ünvanlama və Subnetting", "max_points": 50, "description": "CIDR maskalama"}
@@ -247,7 +332,6 @@ class TestBlindGradeDatabaseAndWorkflow(unittest.TestCase):
         self.assertEqual(cabinet_b["student_id"], s_b["id"])
         self.assertNotEqual(cabinet_a["student_id"], cabinet_b["student_id"])
 
-        # Check that anonymous codes are never exposed to students
         for course in cabinet_a["courses"]:
             if course.get("midterm"):
                 self.assertNotIn("anonymous_code", course["midterm"])
@@ -259,12 +343,13 @@ class TestBlindGradeAPI(unittest.TestCase):
     def test_demo_accounts_api(self):
         accounts = main.get_demo_accounts()
         self.assertIsInstance(accounts, list)
-        self.assertGreaterEqual(len(accounts), 3)
+        self.assertGreaterEqual(len(accounts), 4)
 
         emails = [a["email"] for a in accounts]
         self.assertIn("tyutor@univer.edu.az", emails)
         self.assertIn("muellim@univer.edu.az", emails)
         self.assertIn("ku312313@univer.edu.az", emails)
+        self.assertIn("telebe.yeni@univer.edu.az", emails)
 
     def test_auth_login_api(self):
         # Valid login
@@ -273,6 +358,13 @@ class TestBlindGradeAPI(unittest.TestCase):
         self.assertTrue(res["success"])
         self.assertIn("token", res)
         self.assertEqual(res["user"]["email"], "ku312313@univer.edu.az")
+        self.assertFalse(res["must_change_password"])
+
+        # Newly provisioned student login
+        req_new = main.UserLoginRequest(email="telebe.yeni@univer.edu.az", password="start1234*")
+        res_new = main.login(req_new)
+        self.assertTrue(res_new["success"])
+        self.assertTrue(res_new["must_change_password"])
 
         # Invalid password
         bad_req = main.UserLoginRequest(email="ku312313@univer.edu.az", password="wrong_pass_test")

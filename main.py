@@ -1,6 +1,7 @@
 """
-BlindGrade AZ - Multi-role Anonymous Rubric Grading and Grade Portal.
-Main FastAPI server implementation.
+BlindGrade AZ - Multi-role University Exam, Course, and Grade Portal.
+Main FastAPI server implementation with Group Course Management
+and Mandatory First-Login Password Change.
 """
 import os
 import json
@@ -24,8 +25,8 @@ import database as db
 
 app = FastAPI(
     title="BlindGrade AZ API",
-    description="Universitetlər üçün Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portal Sistemi",
-    version="1.0.0"
+    description="Universitetlər üçün Qrup Tədris İdarəetməsi, Anonim Rubrik Qiymətləndirmə və Şəxsi Tələbə Portalı",
+    version="2.0.0"
 )
 
 app.add_middleware(
@@ -36,7 +37,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize and seed database on startup
 @app.on_event("startup")
 def on_startup():
     db.init_db()
@@ -51,6 +51,7 @@ class UserRegisterRequest(BaseModel):
     full_name: str = Field(..., min_length=2)
     role: str = Field(..., pattern="^(tutor|teacher|student)$")
     department: Optional[str] = "Kompüter Elmləri və Mühəndisliyi"
+    group_id: Optional[int] = None
 
 
 class UserLoginRequest(BaseModel):
@@ -58,11 +59,30 @@ class UserLoginRequest(BaseModel):
     password: str
 
 
+class ChangePasswordRequest(BaseModel):
+    new_password: str = Field(..., min_length=6)
+    confirm_password: str = Field(..., min_length=6)
+
+
+class StudentGroupCreateRequest(BaseModel):
+    name: str = Field(..., min_length=2)
+    faculty: Optional[str] = "Kompüter Elmləri və İnformasiya Texnologiyaları"
+
+
+class ProvisionStudentRequest(BaseModel):
+    email: str = Field(..., min_length=3)
+    full_name: str = Field(..., min_length=2)
+    group_id: int
+    initial_password: str = Field(..., min_length=6)
+    department: Optional[str] = "Kompüter Mühəndisliyi"
+
+
 class CourseCreateRequest(BaseModel):
     code: str
     title: str
     semester: str
     teacher_id: int
+    group_id: Optional[int] = None
 
 
 class RubricCriterion(BaseModel):
@@ -91,12 +111,6 @@ class SubmitGradeRequest(BaseModel):
     feedback: Optional[str] = ""
 
 
-class ManualSubmissionCreateRequest(BaseModel):
-    student_id: int
-    file_name: str
-    content_preview: Optional[str] = ""
-
-
 # ---------------- AUTH & USER ENDPOINTS ----------------
 
 @app.post("/api/auth/register", tags=["Authentication"])
@@ -113,13 +127,14 @@ def register(req: UserRegisterRequest):
         password_raw=req.password,
         full_name=req.full_name,
         role=req.role,
-        department=req.department or "Kompüter Elmləri"
+        department=req.department or "Kompüter Elmləri",
+        group_id=req.group_id,
+        must_change_password=False
     )
 
     user = db.get_user_by_id(user_id)
     token = generate_session_token(user_id, req.role)
 
-    # Initial notification
     db.create_notification(
         user_id=user_id,
         title="Qeydiyyat Uğurla Tamamlandı",
@@ -131,6 +146,7 @@ def register(req: UserRegisterRequest):
         "success": True,
         "token": token,
         "user": user,
+        "must_change_password": False,
         "role_label_az": ROLE_LABELS_AZ.get(req.role, req.role)
     }
 
@@ -152,12 +168,54 @@ def login(req: UserLoginRequest):
 
     token = generate_session_token(user_record["id"], user_record["role"])
     user = db.get_user_by_id(user_record["id"])
+    must_change = bool(user_record.get("must_change_password", 0))
 
     return {
         "success": True,
         "token": token,
         "user": user,
+        "must_change_password": must_change,
         "role_label_az": ROLE_LABELS_AZ.get(user["role"], user["role"])
+    }
+
+
+@app.post("/api/auth/change-initial-password", tags=["Authentication"])
+def change_initial_password(
+    req: ChangePasswordRequest,
+    current_user: Dict[str, Any] = Depends(get_current_user_from_header)
+):
+    """
+    Mandatory password change for newly provisioned students (and teachers).
+    Sets the new personal password and clears must_change_password flag.
+    """
+    if req.new_password != req.confirm_password:
+        raise HTTPException(
+            status_code=400,
+            detail="Daxil edilən yeni şifrələr bir-biri ilə eyni deyil."
+        )
+
+    if len(req.new_password.strip()) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Şifrə ən azı 6 simvoldan ibarət olmalıdır."
+        )
+
+    db.update_user_password(current_user["id"], req.new_password.strip())
+    updated_user = db.get_user_by_id(current_user["id"])
+
+    # Notification
+    db.create_notification(
+        user_id=current_user["id"],
+        title="Şifrəniz Uğurla Yeniləndi",
+        message="Şəxsi şifrəniz təhlükəsiz şəkildə dəyişdirildi. Şəxsi təhsil kabinetinizə tam giriş aktivdir.",
+        type_str="system"
+    )
+
+    return {
+        "success": True,
+        "user": updated_user,
+        "must_change_password": False,
+        "message": "Şifrəniz uğurla yeniləndi! Şəxsi tələbə kabinetinizə yönləndirilirsiniz."
     }
 
 
@@ -168,6 +226,7 @@ def get_current_user_profile(user: Dict[str, Any] = Depends(get_current_user_fro
     ]
     return {
         "user": user,
+        "must_change_password": bool(user.get("must_change_password", 0)),
         "role_label_az": ROLE_LABELS_AZ.get(user["role"], user["role"]),
         "unread_notifications_count": len(unread_notifications)
     }
@@ -180,15 +239,37 @@ def logout(user: Dict[str, Any] = Depends(get_current_user_from_header)):
 
 @app.get("/api/demo-accounts", tags=["Authentication"])
 def get_demo_accounts():
-    """Return pre-configured sample university accounts for rapid testing in Azerbaijani."""
+    """Return sample university accounts for rapid testing in Azerbaijani."""
     return [
         {
+            "role": "student",
+            "role_title_az": "⚡ İlk Giriş & Şifrə Dəyişmə Testi",
+            "name": "Murad Hüseynov (Qrup-101)",
+            "email": "telebe.yeni@univer.edu.az",
+            "password": "start1234*",
+            "must_change_password": True,
+            "badge_az": "İlkin Şifrə (Dəyişmə Tələb Olunur)",
+            "description_az": "Tyutor tərəfindən açılmış yeni hesab. İlk girişdə şifrənin məcburi dəyişdirilməsi tələb olunur."
+        },
+        {
+            "role": "student",
+            "role_title_az": "Tələbə Şəxsi Kabineti",
+            "name": "Ələkbər Sadıqov (Qrup-101)",
+            "email": "ku312313@univer.edu.az",
+            "password": "elekber123499*",
+            "must_change_password": False,
+            "badge_az": "Şəxsi Kabinet",
+            "description_az": "Qrup-101-in bütün fənlərini, Midterm və Final ballarını, rubrik meyarlarını görür."
+        },
+        {
             "role": "tutor",
-            "role_title_az": "Tyutor (İmtahan Koordinatoru)",
+            "role_title_az": "Tyutor (Qrup & İmtahan Koordinatoru)",
             "name": "Leyla Məmmədova",
             "email": "tyutor@univer.edu.az",
             "password": "tyutor123*",
-            "description_az": "İmtahan vərəqlərini yükləyir, anonim kodlar təyin edir, yoxlamanı təsdiqləyir və nəticələri tələbələrə paylayır."
+            "must_change_password": False,
+            "badge_az": "Koordinator",
+            "description_az": "Qrupları və fənləri yaradır, tələbələrə ilkin hesab açır, vərəqləri anonimləşdirir və nəticələri tələbələrə çatdırır."
         },
         {
             "role": "teacher",
@@ -196,32 +277,103 @@ def get_demo_accounts():
             "name": "Prof. Dr. Rəşad Əliyev",
             "email": "muellim@univer.edu.az",
             "password": "muellim123*",
-            "description_az": "Yalnız anonim vərəqləri (ANON-...) görür, tələbə adlarını heç vaxt görmədən rubrik meyarları üzrə balları daxil edir."
-        },
-        {
-            "role": "student",
-            "role_title_az": "Tələbə (Şəxsi Kabinet)",
-            "name": "Ələkbər Sadıqov",
-            "email": "ku312313@univer.edu.az",
-            "password": "elekber123499*",
-            "description_az": "Öz şəxsi kabinetinə daxil olur, Midterm və Final ballarını, rubrik meyarlarını və müəllim rəyini görür."
-        },
-        {
-            "role": "student",
-            "role_title_az": "Tələbə 2",
-            "name": "Aytac Həsənova",
-            "email": "aytac.h@univer.edu.az",
-            "password": "telebe123*",
-            "description_az": "Digər tələbə hesabı (yalnız öz fənlərini və şəxsi bildirişlərini görə bilər)."
+            "must_change_password": False,
+            "badge_az": "Anonim Yoxlayıcı",
+            "description_az": "Tələbə adlarını heç vaxt görmür; yalnız ANON-XXXX kodlu vərəqləri rubriklə yoxlayır."
         }
     ]
+
+
+# ---------------- STUDENT GROUPS & PROVISIONING (TYUTOR) ----------------
+
+@app.get("/api/groups", tags=["Student Groups"])
+def list_student_groups(user: Dict[str, Any] = Depends(get_current_user_from_header)):
+    return db.list_student_groups()
+
+
+@app.post("/api/groups", tags=["Student Groups"])
+def create_student_group(
+    req: StudentGroupCreateRequest,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
+):
+    """Tutor creates a new academic group (e.g. Qrup-101)."""
+    try:
+        gid = db.create_student_group(req.name, req.faculty or "Kompüter Elmləri")
+        return {"success": True, "group_id": gid, "message": f"{req.name} qrupu uğurla yaradıldı."}
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Bu adda qrup artıq mövcuddur ({str(e)}).")
+
+
+@app.get("/api/groups/{group_id}/students", tags=["Student Groups"])
+def get_group_students(
+    group_id: int,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
+):
+    group = db.get_student_group_by_id(group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Qrup tapılmadı.")
+    students = db.list_students_by_group(group_id)
+    return {
+        "group": group,
+        "students": students,
+        "total_count": len(students)
+    }
+
+
+@app.post("/api/tutor/provision-student", tags=["Tutor Provisioning"])
+def provision_student_account(
+    req: ProvisionStudentRequest,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
+):
+    """
+    Tutor creates a student account and assigns an initial password.
+    Account is marked with must_change_password=True so the student is prompted on first login.
+    """
+    existing = db.get_user_by_email(req.email)
+    if existing:
+        raise HTTPException(status_code=400, detail="Bu e-poçt ünvanı ilə artıq istifadəçi mövcuddur.")
+
+    group = db.get_student_group_by_id(req.group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail="Təyin olunan qrup tapılmadı.")
+
+    student_id = db.create_user(
+        email=req.email,
+        password_raw=req.initial_password,
+        full_name=req.full_name,
+        role="student",
+        department=req.department or group["faculty"],
+        group_id=req.group_id,
+        must_change_password=True,
+        initial_password=req.initial_password
+    )
+
+    db.create_notification(
+        user_id=student_id,
+        title="Şəxsi Hesabınız Yaradıldı",
+        message=(
+            f"Hörmətli {req.full_name}, {group['name']} üzrə şəxsi tələbə kabinetiniz açıldı. "
+            f"Tyutor tərəfindən təyin edilmiş ilkin şifrə ilə daxil olaraq ilk girişdə öz yeni şəxsi şifrənizi təyin edin."
+        ),
+        type_str="system"
+    )
+
+    created_student = db.get_user_by_id(student_id)
+    return {
+        "success": True,
+        "student": created_student,
+        "message": f"{req.full_name} üçün şəxsi hesab və ilkin şifrə uğurla təyin edildi ({group['name']})."
+    }
 
 
 # ---------------- COURSE & EXAM MANAGEMENT ----------------
 
 @app.get("/api/courses", tags=["Courses"])
-def list_courses(user: Dict[str, Any] = Depends(get_current_user_from_header)):
-    return db.list_courses(user_id=user["id"], role=user["role"])
+def list_courses(
+    group_id: Optional[int] = None,
+    user: Dict[str, Any] = Depends(get_current_user_from_header)
+):
+    return db.list_courses(user_id=user["id"], role=user["role"], group_id=group_id)
 
 
 @app.post("/api/courses", tags=["Courses"])
@@ -229,12 +381,14 @@ def create_course(
     req: CourseCreateRequest,
     user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
 ):
+    """Tutor adds a subject to a specific student group."""
     cid = db.create_course(
         code=req.code,
         title=req.title,
         semester=req.semester,
         tutor_id=user["id"],
-        teacher_id=req.teacher_id
+        teacher_id=req.teacher_id,
+        group_id=req.group_id
     )
     return {"success": True, "course_id": cid}
 
@@ -245,14 +399,18 @@ def list_teachers(user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))):
 
 
 @app.get("/api/students-list", tags=["Courses"])
-def list_students(user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))):
+def list_students(
+    group_id: Optional[int] = None,
+    user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
+):
+    if group_id:
+        return db.list_students_by_group(group_id)
     return db.list_users_by_role("student")
 
 
 @app.get("/api/exams", tags=["Exams"])
 def list_exams(course_id: Optional[int] = None, user: Dict[str, Any] = Depends(get_current_user_from_header)):
     exams = db.list_exams(course_id=course_id)
-    # Add localized status labels
     for e in exams:
         e["status_label_az"] = STATUS_LABELS_AZ.get(e["status"], e["status"])
     return exams
@@ -309,11 +467,6 @@ async def upload_student_exam_sheet(
     file: Optional[UploadFile] = File(None),
     user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
 ):
-    """
-    Tutor uploads student exam sheet (.pdf or image).
-    System generates anonymous code (ANON-XXXX) so that when assigned to teacher,
-    the teacher will only see the anonymous code and the sheet.
-    """
     exam = db.get_exam_by_id(exam_id)
     if not exam:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı.")
@@ -333,7 +486,6 @@ async def upload_student_exam_sheet(
             f.write(content)
         file_ext = filename.split(".")[-1].lower()
     else:
-        # Default mock exam sheet
         with open(target_path, "w", encoding="utf-8") as f:
             f.write(
                 f"=== BLINDGRADE AZ RƏQƏMSAL İMTAHAN VƏRƏQİ ===\n"
@@ -370,14 +522,12 @@ def assign_exam_to_teacher(
     exam_id: int,
     user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
 ):
-    """Tutor locks submissions and routes them to Teacher's blind grading queue."""
     exam = db.get_exam_by_id(exam_id)
     if not exam:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı.")
 
     db.update_exam_status(exam_id, "assigned_to_teacher")
 
-    # Notify teacher
     db.create_notification(
         user_id=exam["teacher_id"],
         title="Yeni Anonim Yoxlama Növbəsi",
@@ -397,10 +547,6 @@ def reveal_and_distribute(
     exam_id: int,
     user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
 ):
-    """
-    Tutor reviews submitted grades, reveals student mappings, and pushes
-    the final scores to each student's personal cabinet & notifications.
-    """
     try:
         res = db.reveal_and_distribute_exam_grades(exam_id, user["id"])
         return {
@@ -419,10 +565,6 @@ def get_bias_analytics(
     exam_id: int,
     user: Dict[str, Any] = Depends(require_role(ROLES["TUTOR"]))
 ):
-    """
-    Returns post-reveal Fairness & Bias Analytics comparing blind rubric scores
-    against prior participation impression notes.
-    """
     exam = db.get_exam_by_id(exam_id)
     if not exam:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı.")
@@ -438,11 +580,6 @@ def get_bias_analytics(
 
 @app.get("/api/teacher/queue", tags=["Teacher Workflow"])
 def get_teacher_grading_queue(user: Dict[str, Any] = Depends(require_role(ROLES["TEACHER"]))):
-    """
-    Returns submissions assigned to the teacher.
-    CRITICAL: Student names, student emails, and student IDs are STRICTLY OMITTED.
-    Teacher sees only anonymous codes (ANON-XXXX).
-    """
     queue = db.list_submissions_for_teacher(user["id"])
     return {
         "count": len(queue),
@@ -467,10 +604,6 @@ def submit_rubric_grade(
     req: SubmitGradeRequest,
     user: Dict[str, Any] = Depends(require_role(ROLES["TEACHER"]))
 ):
-    """
-    Teacher evaluates the anonymous sheet based on weighted rubric criteria,
-    adds feedback, and returns the graded sheet to the tutor queue.
-    """
     sub = db.get_single_anonymous_submission_for_teacher(user["id"], submission_id)
     if not sub:
         raise HTTPException(status_code=404, detail="Anonim vərəq tapılmadı və ya bu müəllimə təyin edilməyib.")
@@ -495,8 +628,8 @@ def submit_rubric_grade(
 @app.get("/api/student/grades", tags=["Student Cabinet"])
 def get_student_grades(user: Dict[str, Any] = Depends(require_role(ROLES["STUDENT"]))):
     """
-    Student views ONLY their own enrolled courses, Midterm & Final exam grades,
-    rubric criteria breakdown, and feedback.
+    Student views ALL subjects belonging to their group, along with
+    their Midterm & Final scores, rubric breakdown, and feedback.
     Strictly isolated from other students.
     """
     return db.get_student_grades_and_courses(user["id"])
@@ -528,10 +661,8 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 @app.get("/uploads/{file_name}")
 def download_uploaded_file(file_name: str, user: Dict[str, Any] = Depends(get_current_user_from_header)):
-    """Safe download / preview of exam files."""
     file_path = UPLOAD_DIR / file_name
     if not file_path.exists():
-        # Check samples folder
         file_path = UPLOAD_DIR / "samples" / file_name
     if not file_path.exists():
         raise HTTPException(status_code=404, detail="Fayl tapılmadı.")
