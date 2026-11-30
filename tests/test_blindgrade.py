@@ -386,9 +386,13 @@ class TestBlindGradeAPI(unittest.TestCase):
         user_from_query = auth.get_current_user_from_header(authorization=None, token=teacher_token)
         self.assertEqual(user_from_query["id"], teacher["id"])
 
+        # Cookie (blindgrade_token=...)
+        user_from_cookie = auth.get_current_user_from_header(authorization=None, token=None, blindgrade_token=teacher_token)
+        self.assertEqual(user_from_cookie["id"], teacher["id"])
+
         # Missing token raises 401
         with self.assertRaises(main.HTTPException) as ctx:
-            auth.get_current_user_from_header(authorization=None, token=None)
+            auth.get_current_user_from_header(authorization=None, token=None, blindgrade_token=None)
         self.assertEqual(ctx.exception.status_code, 401)
         self.assertIn("Giriş tələb olunur", ctx.exception.detail)
 

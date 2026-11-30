@@ -1152,8 +1152,10 @@ class BlindGradeApp {
       this.activeBlobUrl = blobUrl;
 
       if (downloadBtn) {
-        downloadBtn.href = blobUrl;
-        downloadBtn.download = (anonymousCode ? `${anonymousCode}` : fileName) || "exam_sheet";
+        const directUrl = `${fetchUrl}${fetchUrl.includes('?') ? '&' : '?'}token=${encodeURIComponent(this.token)}`;
+        downloadBtn.href = directUrl;
+        downloadBtn.target = "_blank";
+        downloadBtn.removeAttribute("download");
         downloadBtn.style.display = "inline-flex";
       }
 

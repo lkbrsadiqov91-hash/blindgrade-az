@@ -8,7 +8,7 @@ import json
 import secrets
 import time
 from typing import Optional, Dict, Any
-from fastapi import HTTPException, Header, Query, Depends
+from fastapi import HTTPException, Header, Query, Cookie, Depends
 
 from config import SECRET_KEY, TOKEN_EXPIRY_HOURS, ROLES
 
@@ -87,11 +87,15 @@ def parse_and_validate_token(token: str) -> Optional[Dict[str, Any]]:
 
 def get_current_user_from_header(
     authorization: Optional[str] = Header(None),
-    token: Optional[str] = Query(None)
+    token: Optional[str] = Query(None),
+    blindgrade_token: Optional[str] = Cookie(None)
 ) -> Dict[str, Any]:
     """
     Dependency to retrieve and validate authenticated user.
-    Accepts Bearer token in Authorization header OR token in query param (?token=...).
+    Accepts:
+    1. Bearer token in Authorization header
+    2. token in query parameters (?token=...)
+    3. blindgrade_token in HTTP cookies
     """
     raw_token = None
     if authorization:
@@ -102,6 +106,8 @@ def get_current_user_from_header(
             raw_token = parts[0]
     elif token:
         raw_token = token.strip()
+    elif blindgrade_token:
+        raw_token = blindgrade_token.strip()
 
     if not raw_token:
         raise HTTPException(

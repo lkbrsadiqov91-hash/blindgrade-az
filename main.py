@@ -8,14 +8,15 @@ import json
 from typing import Optional, List, Dict, Any
 from pathlib import Path
 
-from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form
+from fastapi import FastAPI, Depends, HTTPException, status, UploadFile, File, Form, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from config import (
-    STATIC_DIR, UPLOAD_DIR, ROLES, ROLE_LABELS_AZ, STATUS_LABELS_AZ, EXAM_TYPES
+    STATIC_DIR, UPLOAD_DIR, ROLES, ROLE_LABELS_AZ, STATUS_LABELS_AZ, EXAM_TYPES,
+    TOKEN_EXPIRY_HOURS
 )
 from auth import (
     hash_password, verify_password, generate_session_token,
@@ -116,7 +117,7 @@ class SubmitGradeRequest(BaseModel):
 # ---------------- AUTH & USER ENDPOINTS ----------------
 
 @app.post("/api/auth/register", tags=["Authentication"])
-def register(req: UserRegisterRequest):
+def register(req: UserRegisterRequest, response: Response = None):
     existing = db.get_user_by_email(req.email)
     if existing:
         raise HTTPException(
@@ -137,6 +138,16 @@ def register(req: UserRegisterRequest):
     user = db.get_user_by_id(user_id)
     token = generate_session_token(user_id, req.role)
 
+    # Set auth cookie for seamless in-browser PDF/file viewing
+    if response is not None:
+        response.set_cookie(
+            key="blindgrade_token",
+            value=token,
+            httponly=True,
+            samesite="lax",
+            max_age=TOKEN_EXPIRY_HOURS * 3600
+        )
+
     db.create_notification(
         user_id=user_id,
         title="Qeydiyyat Uğurla Tamamlandı",
@@ -154,7 +165,7 @@ def register(req: UserRegisterRequest):
 
 
 @app.post("/api/auth/login", tags=["Authentication"])
-def login(req: UserLoginRequest):
+def login(req: UserLoginRequest, response: Response = None):
     user_record = db.get_user_by_email(req.email)
     if not user_record:
         raise HTTPException(
@@ -171,6 +182,16 @@ def login(req: UserLoginRequest):
     token = generate_session_token(user_record["id"], user_record["role"])
     user = db.get_user_by_id(user_record["id"])
     must_change = bool(user_record.get("must_change_password", 0))
+
+    # Set auth cookie for seamless in-browser PDF/file viewing
+    if response is not None:
+        response.set_cookie(
+            key="blindgrade_token",
+            value=token,
+            httponly=True,
+            samesite="lax",
+            max_age=TOKEN_EXPIRY_HOURS * 3600
+        )
 
     return {
         "success": True,
@@ -235,7 +256,9 @@ def get_current_user_profile(user: Dict[str, Any] = Depends(get_current_user_fro
 
 
 @app.post("/api/auth/logout", tags=["Authentication"])
-def logout(user: Dict[str, Any] = Depends(get_current_user_from_header)):
+def logout(response: Response = None, user: Dict[str, Any] = Depends(get_current_user_from_header)):
+    if response is not None:
+        response.delete_cookie(key="blindgrade_token")
     return {"success": True, "message": "Sistemdən uğurla çıxış edildi."}
 
 

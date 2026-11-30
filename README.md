@@ -30,9 +30,9 @@
    - Brauzerdə və ya mobil telefonda yuxarı paneldə yerləşən **"📲 Tətbiqi Yüklə"** düyməsi vasitəsilə kompüterə və ya telefona yerli tətbiq kimi quraşdırıla bilir (`manifest.json` və `sw.js` servisi ilə).
 
 6. **Təhlükəsiz və İnteqrasiya Olunmuş İmtahan Vərəqi Baxışı (In-App PDF/Sheet Viewer)**:
-   - Müəllimlər və tyutorlar yüklənmiş PDF, şəkil və ya rəqəmsal imtahan vərəqlərini birbaşa veb tətbiq daxilində təhlükəsiz `Blob URL` və `Authorization: Bearer <token>` axını ilə (`<iframe>`, `<img>`, mətn formatında) rahatlıqla nəzərdən keçirirlər.
-   - Anonim baxış rejimi müəllimə tələbənin adını, e-poçtunu və şəxsi identifikatorunu heç bir halda sızdırmır (fayl adları `ANON-XXXX.pdf` formatında maskalanır).
-   - Qiymətləndirmə pəncərəsi daxilində həm daxili sürətli baxış (`👁️ Vərəqə Baxış`), həm də tam ekranlı vərəq pəncərəsi (`↗️ Tam Ekranda Aç`) və yükləmə imkanı təmin olunur.
+   - Müəllimlər və tyutorlar yüklənmiş PDF, şəkil və ya rəqəmsal imtahan vərəqlərini birbaşa veb tətbiq daxilində təhlükəsiz `Blob URL`, `Authorization: Bearer <token>` başlığı, `?token=...` sorğu parametri və `blindgrade_token` HTTP kukisi ilə (`<iframe>`, `<img>`, mətn formatında) heç bir icazə xətası (401) olmadan nəzərdən keçirirlər.
+   - Anonim baxış rejimi müəllimə tələbənin adını, e-poçtunu və şəxsi identifikatorunu heç bir halda sızdırmır (fayl adları `ANON-XXXX.pdf` formatında maskalanır və server tərəfindən ciddi rol yoxlanışı aparılır).
+   - Qiymətləndirmə pəncərəsi daxilində həm daxili sürətli baxış (`👁️ Vərəqə Baxış`), həm də tam ekranlı vərəq pəncərəsi (`↗️ Yeni Pəncərədə Aç`) və yükləmə imkanı təmin olunur.
 
 ---
 
